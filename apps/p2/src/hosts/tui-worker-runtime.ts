@@ -31,8 +31,7 @@ class BridgeTerminal implements Terminal {
 	rows: number;
 	kittyProtocolActive = false;
 	private send: Bridge["send"];
-	private inputHandler: (data: string) => void = () => {};
-	private focusHandler: ((focused: boolean) => void) | undefined;
+	onInput: (data: string) => void = () => {};
 	onResize: () => void = () => {};
 	constructor(bridge: Bridge) {
 		this.columns = bridge.input.columns;
@@ -40,26 +39,8 @@ class BridgeTerminal implements Terminal {
 		this.send = bridge.send;
 	}
 	start(onInput: (data: string) => void, onResize: () => void): void {
-		this.inputHandler = onInput;
+		this.onInput = onInput;
 		this.onResize = onResize;
-	}
-	// Focus reports (ESC[I / ESC[O) arrive as input frames from the launcher; pi-tui's own Terminal parses them before
-	// the input reaches components, so they must not become keys here either.
-	onInput = (data: string): void => {
-		const focusHandler = this.focusHandler;
-		if (!focusHandler || !data.includes("\x1b")) {
-			this.inputHandler(data);
-			return;
-		}
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: focus reports are CSI sequences.
-		const rest = data.replace(/\x1b\[([IO])/g, (_sequence, mode: string) => {
-			focusHandler(mode === "I");
-			return "";
-		});
-		if (rest) this.inputHandler(rest);
-	};
-	setFocusHandler(handler: ((focused: boolean) => void) | undefined): void {
-		this.focusHandler = handler;
 	}
 	stop(): void {}
 	async drainInput(): Promise<void> {}

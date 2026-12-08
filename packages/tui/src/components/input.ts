@@ -6,7 +6,6 @@ import {
 	CURSOR_MARKER,
 	type Focusable,
 	renderFakeCursor,
-	type TerminalFocusAware,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
 } from "../tui.ts";
@@ -30,7 +29,7 @@ export interface InputOptions {
 /**
  * Input component - single-line text input with horizontal scrolling
  */
-export class Input implements Component, Focusable, TerminalFocusAware {
+export class Input implements Component, Focusable {
 	private value: string = "";
 	private cursor: number = 0; // Cursor position in the value
 	private readonly prompt: string;
@@ -40,10 +39,8 @@ export class Input implements Component, Focusable, TerminalFocusAware {
 	public onSubmit?: (value: string) => void;
 	public onEscape?: () => void;
 
-	/** Focusable interface - set by TUI when component-level focus changes */
+	/** Focusable interface - set by TUI when focus changes */
 	focused: boolean = false;
-	/** Focusable interface - set by TUI when terminal window/pane focus changes */
-	terminalFocused: boolean = true;
 
 	// Bracketed paste mode buffering
 	private pasteBuffer: string = "";
@@ -437,8 +434,7 @@ export class Input implements Component, Focusable, TerminalFocusAware {
 			const atCursor = graphemes[0]?.segment ?? " ";
 			const afterCursor = placeholder.slice(atCursor.length);
 			const marker = this.focused ? CURSOR_MARKER : "";
-			const styledAtCursor = this.placeholderStyle(atCursor);
-			const cursorChar = this.terminalFocused ? renderFakeCursor(styledAtCursor) : styledAtCursor;
+			const cursorChar = renderFakeCursor(this.placeholderStyle(atCursor));
 			const textWithCursor = marker + cursorChar + this.placeholderStyle(afterCursor);
 			const padding = " ".repeat(Math.max(0, availableWidth - visibleWidth(textWithCursor)));
 			return [this.prompt + textWithCursor + padding];
@@ -495,8 +491,8 @@ export class Input implements Component, Focusable, TerminalFocusAware {
 		// Hardware cursor marker (zero-width, emitted before fake cursor for IME positioning)
 		const marker = this.focused ? CURSOR_MARKER : "";
 
-		// 终端失焦时不绘制软件光标; 有焦点时由 TUI 决定绘制方式。
-		const cursorChar = this.terminalFocused ? renderFakeCursor(atCursor) : atCursor;
+		// TUI draws the fake cursor in reverse video, or omits it when the hardware cursor is shown
+		const cursorChar = renderFakeCursor(atCursor);
 		const textWithCursor = beforeCursor + marker + cursorChar + afterCursor;
 
 		// Calculate visual width

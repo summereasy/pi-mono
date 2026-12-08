@@ -1,73 +1,43 @@
 # Fork Delta
 
-本文件记录 fork (`summereasy/pi-mono`) 相对于上游 (`badlogic/pi-mono`) 的独有改动，方便追踪和后续合入上游。
+本文件记录 fork (`summereasy/pi-mono`) 相对于上游 (`earendil-works/pi`) 的独有改动，方便追踪同步与冲突评估。
 
-最后更新: 2026-06-09
+最后更新: 2026-12-08
 
 ---
 
-## main 分支
+## main 分支保留改动
 
-### 终端焦点光标隐藏
+### HTML 导出分享优化
 
-#### `ec44959e` — feat(tui): hide cursor when terminal loses focus
+#### `5881b440a` — fix(coding-agent): make html export share-friendly
 
-- **日期**: 2026-04-03
-- **变更**: 终端失去焦点时自动隐藏光标，获得焦点时恢复显示
+- **日期**: 2026-05-12
+- **变更**:
+  - 导出路径支持展开 `~` 与 `$VAR` 环境变量，未指定后缀时自动补 `.html`
+  - 导出的 HTML 默认折叠 Session details、System prompt 与 Available tools，并隐藏 `Switched to model:` 条目，更适合直接分享
 - **文件**:
-  - `packages/tui/src/terminal.ts` (+30) — 新增焦点事件监听（`\x1b[?1004h/l`、`setFocusHandler`、焦点序列检测）
-  - `packages/tui/src/tui.ts` (+35/-2) — TUI 层对接焦点状态（`TerminalFocusAware` 接口、`_hasFocus`、`handleFocus`）
-  - `packages/tui/src/components/editor.ts` (+14/-3) — 编辑器光标显隐（实现 `TerminalFocusAware`）
-  - `packages/tui/src/components/input.ts` (+13/-4) — 输入框光标显隐（实现 `TerminalFocusAware`）
-  - `packages/tui/test/focus-cursor.test.ts` (+40) — 测试
-  - `packages/tui/test/virtual-terminal.ts` (+12) — 测试辅助
-  - `packages/tui/test/edit-tool-no-full-redraw.test.ts` (+1) — 适配
-- **状态**: fork 独有，upstream v0.79.0 尚未包含。每次 sync upstream 需注意 `terminal.ts` 的 `setupStdinBuffer()` 和 `stop()` 中的焦点代码与 upstream 的 Kitty 协议协商重构的合并冲突（类型 3）
+  - `packages/coding-agent/src/core/export-html/index.ts`
+  - `packages/coding-agent/src/core/export-html/template.css`
+  - `packages/coding-agent/src/core/export-html/template.js`
+  - `packages/coding-agent/test/export-html-paths.test.ts`
+  - `packages/coding-agent/test/export-html-share-metadata.test.ts`
+- **同步风险**: 低（改动隔离在 `export-html/` 目录内）
 
-### 已合入上游，fork 侧已移除
+### Fork 同步基建
 
-- **`15c1e4d9` — CJK 词导航**: upstream #5068 已提供 `word-navigation.ts` 与相关测试，fork 不再维护独立实现
-
----
-
-### 同步上游脚本
-
-#### `e01a3568` — chore(scripts): add sync-upstream helper
-
-- **日期**: 2026-04-03
-- **变更**: 新增 `scripts/sync-upstream.sh`，用于从上游拉取并合并到 fork
-
-#### `d0b63291` — M: update the up-stream script
-
-- **日期**: 2026-04-17
-- **变更**: 完善 `scripts/sync-upstream.sh`，增加冲突处理等逻辑 (+58/-5)
+- `scripts/sync-upstream.sh` — 拉取 `upstream/main`、合并、同步依赖并构建的辅助脚本
+- `.agents/skills/solve-merge-conflict/SKILL.md` — 辅助 agent 处理同步合并冲突的流程 skill
+- `AGENTS.md` — 补充已授权同步/合并时的构建与本地提交约定
+- `FORK_DELTA.md` — 本改动清单
 
 ---
 
-## 其他分支
+## 已移除 / 归档改动
 
-### `feat/omlx-support`
-
-#### `beb68489` — feat(web-ui): add omlx auto-discovery provider
-
-- **日期**: 2026-03-19
-- **变更**: web-ui 新增 omlx 模型自动发现 provider，用户添加自定义 provider 时可自动拉取模型列表
-- **文件**:
-  - `packages/web-ui/src/utils/model-discovery.ts` (+80/-1) — 发现逻辑
-  - `packages/web-ui/src/dialogs/CustomProviderDialog.ts` (+15/-1) — UI 集成
-  - `packages/web-ui/src/dialogs/ModelSelector.ts` (+3/-1)
-  - `packages/web-ui/src/dialogs/ProvidersModelsTab.ts` (+6/-1)
-  - `packages/web-ui/src/storage/stores/custom-providers-store.ts` (+2/-1)
-- **说明**: 为 Chrome 扩展 [Sitegeist](https://github.com/summereasy/sitegeist) 做的改动，omlx 自动发现方便用户快速配置本地模型源。暂不合入 main，待功能稳定后再决定
-- **状态**: 未合并到 main，保留分支
-
-### `fix/cjk-word-segmentation`
-
-#### `d1c79171` — feat(tui): CJK word segmentation and terminal focus cursor hiding
-
-- **日期**: 2026-04-03
-- **变更**: CJK 分词与焦点光标隐藏的初始 squash 提交
-- **状态**: CJK 分词已由 upstream #5068 覆盖；焦点光标隐藏保留在 `ec44959e`。此分支可清理
+- **终端失焦光标隐藏**（原 `ec44959e`）：涉及 `packages/tui` 与 `apps/p2` 等 16 个高频变动文件，追上游维护成本过高，已于 2026-12-08 主动移除并还原为上游实现。
+- **CJK 词导航**（原 `15c1e4d9`）：upstream #5068 已提供 `word-navigation.ts`，fork 侧于 2026-05-28 移除。
+- **废弃分支**：`feat/omlx-support`（早期为 Sitegeist 给 `web-ui` 做的 omlx 自动发现）与 `pr-1724` 已于 2026-12-08 清理。
 
 ---
 
@@ -77,4 +47,5 @@
 |---|---|
 | 2026-04-23 | upstream 与 main 同步，无落后提交 |
 | 2026-05-28 | 合并 upstream v0.76.0；移除 fork 侧 CJK 词导航，改用 upstream `word-navigation.ts` |
-| 2026-06-09 | 合并 upstream v0.79.0；解决 `terminal.ts` 合并冲突（fork 焦点功能 + upstream Kitty 协议重构），保留 fork 焦点代码 |
+| 2026-06-09 | 合并 upstream v0.79.0；解决 `terminal.ts` 合并冲突 |
+| 2026-12-08 | 主动移除终端失焦光标隐藏改动（16 个文件还原回 `upstream/main`）；清理废弃分支 `feat/omlx-support` 与 `pr-1724`；fork 仅保留 HTML 导出分享优化 |

@@ -191,23 +191,13 @@ const DEVICE_ATTRIBUTES_RESPONSE_PATTERN = /^\x1b\[\?[\d;]*c$/;
  * cursor there for proper IME candidate window positioning.
  */
 export interface Focusable {
-	/** Set by TUI when component-level focus changes (e.g. tab between components). */
+	/** Set by TUI when focus changes. Component should emit CURSOR_MARKER when true. */
 	focused: boolean;
-}
-
-/** Components that also react to terminal window/pane focus changes. */
-export interface TerminalFocusAware {
-	terminalFocused: boolean;
 }
 
 /** Type guard to check if a component implements Focusable */
 export function isFocusable(component: Component | null): component is Component & Focusable {
 	return component !== null && "focused" in component;
-}
-
-/** Type guard to check if a component tracks terminal window/pane focus. */
-export function isTerminalFocusAware(component: Component | null): component is Component & TerminalFocusAware {
-	return component !== null && "terminalFocused" in component;
 }
 
 /**
@@ -636,7 +626,6 @@ export abstract class TuiBase extends Container implements TUI {
 	private pendingTerminalColorQueries: PendingTerminalColorQuery[] = [];
 	private terminalColorSchemeListeners = new Set<(scheme: TerminalColorScheme) => void>();
 	private terminalColorSchemeNotificationsEnabled = false;
-	private terminalFocused = true;
 	/** Directory for debug/crash logs. When undefined, debug logging is disabled and crash dumps fall back to the OS temp directory. */
 	protected readonly logDirectory: string | undefined;
 
@@ -700,10 +689,6 @@ export abstract class TuiBase extends Container implements TUI {
 
 	getShowHardwareCursor(): boolean {
 		return this.showHardwareCursor;
-	}
-
-	protected getTerminalFocused(): boolean {
-		return this.terminalFocused;
 	}
 
 	setShowHardwareCursor(enabled: boolean): void {
@@ -793,9 +778,6 @@ export abstract class TuiBase extends Container implements TUI {
 
 		if (isFocusable(nextFocus)) {
 			nextFocus.focused = true;
-		}
-		if (isTerminalFocusAware(nextFocus)) {
-			nextFocus.terminalFocused = this.terminalFocused;
 		}
 
 		const focusedOverlay = nextFocus
@@ -1077,7 +1059,6 @@ export abstract class TuiBase extends Container implements TUI {
 			(data) => this.handleTerminalInput(data),
 			() => this.requestRender(),
 		);
-		this.terminal.setFocusHandler((focused) => this.handleTerminalFocus(focused));
 		this.afterTerminalStart();
 		this.terminal.hideCursor();
 		if (this.terminalColorSchemeNotificationsEnabled) {
@@ -1227,21 +1208,6 @@ export abstract class TuiBase extends Container implements TUI {
 				this.scheduleRender();
 			}
 		}, delay);
-	}
-
-	private handleTerminalFocus(focused: boolean): void {
-		if (this.terminalFocused === focused) return;
-		this.terminalFocused = focused;
-
-		if (isTerminalFocusAware(this.focusedComponent)) {
-			this.focusedComponent.terminalFocused = focused;
-		}
-
-		this.requestRender();
-
-		if (!focused) {
-			this.terminal.hideCursor();
-		}
 	}
 
 	private handleTerminalInput(data: string): void {

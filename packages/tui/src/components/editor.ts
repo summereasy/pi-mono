@@ -7,7 +7,6 @@ import {
 	CURSOR_MARKER,
 	type Focusable,
 	renderFakeCursor,
-	type TerminalFocusAware,
 	type TUI,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
@@ -295,17 +294,15 @@ function createScrollBorder(direction: "↑" | "↓", hiddenLineCount: number, w
 	return sliceByColumn(indicator, 0, indicatorWidth, true) + ellipsis;
 }
 
-export class Editor implements Component, Focusable, TerminalFocusAware {
+export class Editor implements Component, Focusable {
 	private state: EditorState = {
 		lines: [""],
 		cursorLine: 0,
 		cursorCol: 0,
 	};
 
-	/** Focusable interface - set by TUI when component-level focus changes */
+	/** Focusable interface - set by TUI when focus changes */
 	focused: boolean = false;
-	/** Focusable interface - set by TUI when terminal window/pane focus changes */
-	terminalFocused: boolean = true;
 
 	/** The open autocomplete menu receives fullscreen viewport keys, such as PageUp/PageDown. */
 	get capturesViewportInput(): boolean {
@@ -577,8 +574,6 @@ export class Editor implements Component, Focusable, TerminalFocusAware {
 		// hardware cursor for IME candidate-window placement even while
 		// autocomplete (e.g. slash-command menu) is visible.
 		const emitCursorMarker = this.focused;
-		// Show fake cursor (inverse video) only when terminal has OS-level focus
-		const showCursor = this.terminalFocused;
 
 		for (const layoutLine of visibleLines) {
 			let displayText = layoutLine.text;
@@ -599,12 +594,12 @@ export class Editor implements Component, Focusable, TerminalFocusAware {
 					const afterGraphemes = [...this.segment(after, "grapheme")];
 					const firstGrapheme = afterGraphemes[0]?.segment || "";
 					const restAfter = after.slice(firstGrapheme.length);
-					const cursor = showCursor ? renderFakeCursor(firstGrapheme) : firstGrapheme;
+					const cursor = renderFakeCursor(firstGrapheme);
 					displayText = before + marker + cursor + restAfter;
 					// lineVisibleWidth stays the same - we're replacing, not adding
 				} else {
 					// Cursor is at the end - add highlighted space
-					const cursor = showCursor ? renderFakeCursor(" ") : " ";
+					const cursor = renderFakeCursor(" ");
 					displayText = before + marker + cursor;
 					lineVisibleWidth = lineVisibleWidth + 1;
 					// If cursor overflows content width into the padding, flag it

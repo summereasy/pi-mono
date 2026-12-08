@@ -1,6 +1,6 @@
 import { Input } from "./components/input.ts";
 import { getKeybindings } from "./keybindings.ts";
-import type { Component, Focusable, TerminalFocusAware } from "./tui.ts";
+import type { Component, Focusable } from "./tui.ts";
 import { getGraphemeSegmenter, stripTerminalSequences, truncateToWidth, visibleWidth } from "./utils.ts";
 
 const segmenter = getGraphemeSegmenter();
@@ -194,7 +194,7 @@ export function getAltScreenSearchMatchKey(match: AltScreenSearchMatch): string 
 	return first && last ? `${first.row}:${first.startCol}:${last.row}:${last.endCol}` : "";
 }
 
-export class AltScreenSearchComponent implements Component, Focusable, TerminalFocusAware {
+export class AltScreenSearchComponent implements Component, Focusable {
 	private readonly input = new Input({
 		prompt: " ",
 		placeholder: "Find in transcript",
@@ -210,7 +210,6 @@ export class AltScreenSearchComponent implements Component, Focusable, TerminalF
 	private nextButtonEnd = -1;
 	private hoveredNavigationDirection: -1 | 1 | undefined;
 	private _focused = false;
-	private _terminalFocused = true;
 
 	constructor(
 		onQueryChange: (query: string) => void,
@@ -227,15 +226,6 @@ export class AltScreenSearchComponent implements Component, Focusable, TerminalF
 	set focused(value: boolean) {
 		this._focused = value;
 		this.input.focused = value;
-	}
-
-	get terminalFocused(): boolean {
-		return this._terminalFocused;
-	}
-
-	set terminalFocused(value: boolean) {
-		this._terminalFocused = value;
-		this.input.terminalFocused = value;
 	}
 
 	setResult(index: number, count: number): void {

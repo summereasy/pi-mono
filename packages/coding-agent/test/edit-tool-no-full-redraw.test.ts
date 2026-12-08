@@ -27,7 +27,6 @@ class FakeTerminal implements Terminal {
 	clearFromCursor(): void {}
 	clearScreen(): void {}
 	setTitle(_title: string): void {}
-	setFocusHandler(_handler: ((focused: boolean) => void) | undefined): void {}
 	setProgress(_active: boolean): void {}
 	setProgramStatus(): void {}
 
