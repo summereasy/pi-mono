@@ -1,7 +1,7 @@
 // The contents report of a packaged Pi.app and its diff against an earlier one (ERNDL-1089): what a build holds, file
 // by file, checked against the release's rules, and what changed since the nightly before it.
 //
-//   node scripts/contents.ts report <Pi.app> <out> [--dmg <Pi.dmg>] [--zip <Pi.zip>] [--budget <file>] [--lock <file>]
+//   node scripts/contents.ts report <Pi.app> <out> [--dmg <Pi.dmg>] [--zip <Pi.zip>] [--lock <file>]
 //   node scripts/contents.ts diff <previous out> <out>
 //
 // `report` writes into <out>, which must not exist:
@@ -15,10 +15,10 @@
 //   summary.md     all of it for people
 // It fails (exit 1, after writing everything) on native code that no list pins (the app's executable,
 // scripts/payload-code.txt, the files of scripts/pi-env-daemons.txt and scripts/sparkle-files.txt) or that lipo cannot
-// read, and on a component over its budget (scripts/payload-budget.txt). sign-app.sh refuses unlisted Mach-O files in
-// the payload already; ELF and PE files anywhere, and Mach-O files outside the payload and Sparkle, only this sees. It
-// notes the third-party packages at versions the lock does not hold: release:p4:local installs p4's tarball without a
-// lock, so npm resolves them on the day of the build.
+// read. sign-app.sh refuses unlisted Mach-O files in the payload already; ELF and PE files anywhere, and Mach-O files
+// outside the payload and Sparkle, only this sees. Sizes and file counts are tracked, not limited (owner, 2026-12-12):
+// the diff says how each component moved. It notes the third-party packages at versions the checkout's lock does not
+// hold, which release:p4:local's install at the lock's versions should leave none of.
 //
 // `diff` writes <out>/diff.md and warns (exit 0) on what a person should look at, native code first: the app's team
 // changing; native code or wasm added or removed, signed otherwise, or changed in a third-party package at the same
@@ -56,9 +56,9 @@ type Kind =
 	| "image"
 	| "other";
 
-type Native = "mach-o" | "elf" | "pe";
+type NativeFormat = "mach-o" | "elf" | "pe";
 
-/** The parts of the app that budgets and diffs count apart. */
+/** The parts of the app that reports and diffs count apart. */
 const COMPONENTS = ["app", "sparkle", "runtime", "node", "daemons", "p4", "earendil", "third-party"] as const;
 
 type Component = (typeof COMPONENTS)[number];
@@ -90,9 +90,9 @@ type Package = {
 };
 
 /** A native file, one row per Mach-O architecture (ELF and PE: one row, arch "-"): a row of native.tsv. */
-type Code = {
+type NativeCode = {
 	readonly path: string;
-	readonly format: Native;
+	readonly format: NativeFormat;
 	readonly arch: string;
 	/** The sha256 of its code outside the code signature: equal across signatures of the same build. */
 	readonly code: string;
@@ -125,13 +125,13 @@ type Report = {
 };
 
 /** The version of the report's files: a diff refuses another, so an old nightly's report is never misread. */
-const FORMAT = 1;
+const FORMAT = 2;
 
 const FILE_COLUMNS = ["path", "kind", "component", "package", "size", "mode", "sha256"] as const;
 
 const PACKAGE_COLUMNS = ["folder", "name", "version", "locked", "files", "bytes"] as const;
 
-const CODE_COLUMNS = [
+const NATIVE_COLUMNS = [
 	"path",
 	"format",
 	"arch",
@@ -154,20 +154,20 @@ const PI_ENV = `${NODE_MODULES}@earendil-works/pi-env/`;
 
 const SPARKLE = "Contents/Frameworks/Sparkle.framework/";
 
-/** What `report` reads besides the app: the DMG and zip it shipped in, the budgets and the checkout's lock. */
-type ReportOptions = { readonly dmg?: string; readonly zip?: string; readonly budget: string; readonly lock: string };
+/** What `report` reads besides the app: the DMG and zip it shipped in, and the checkout's lock. */
+type ReportOptions = { readonly dmg?: string; readonly zip?: string; readonly lock: string };
 
 /** Writes the report of the app at `app` into `out` and answers the exit code: 1 when a rule failed. */
 async function report(app: string, out: string, options: ReportOptions): Promise<number> {
 	if (existsSync(out)) throw new Error(`${out} exists`);
-	const budgets = await budgetsOf(options.budget);
 	const locked = await lockedVersions(options.lock);
-	const pinned = await pinnedCode();
+	const pinned = await pinnedNatives();
 	const failures: string[] = [];
 	const entries: Entry[] = [];
-	const codes: Code[] = [];
+	const natives: NativeCode[] = [];
 	for (const path of await walk(app)) {
 		// MANIFEST's lines and payload-code.sh refuse such paths too; a cell cannot hold them.
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it looks for.
 		if (/[\x00-\x1f]/.test(path)) {
 			failures.push(`a path holds a control character: ${JSON.stringify(path)}`);
 			continue;
@@ -194,13 +194,12 @@ async function report(app: string, out: string, options: ReportOptions): Promise
 			sha256: sha256(bytes),
 		});
 		if (kind === "mach-o" || kind === "elf" || kind === "pe") {
-			codes.push(...codeOf(path, full, kind, bytes, failures));
+			natives.push(...nativeOf(path, full, kind, bytes, failures));
 			if (!pinned.has(path)) failures.push(`${path} is native code (${kind}) that no list pins`);
 		}
 	}
 	const total = totalsOf(entries);
 	const components = componentTotals(entries);
-	failures.push(...overBudget(budgets, components, total));
 	const packages = await packagesOf(app, entries, locked);
 	const drift = packages.filter(({ locked: state }) => state === "no");
 	const notices =
@@ -210,7 +209,7 @@ async function report(app: string, out: string, options: ReportOptions): Promise
 	const result: Report = {
 		format: FORMAT,
 		build: await buildOf(app, entries),
-		team: codes.find(({ path }) => path === "Contents/MacOS/Pi")?.team ?? "-",
+		team: natives.find(({ path }) => path === "Contents/MacOS/Pi")?.team ?? "-",
 		dmgBytes: options.dmg === undefined ? null : (await stat(options.dmg)).size,
 		zipBytes: options.zip === undefined ? null : (await stat(options.zip)).size,
 		total,
@@ -221,9 +220,9 @@ async function report(app: string, out: string, options: ReportOptions): Promise
 	await mkdir(out, { recursive: true });
 	await writeFile(join(out, "files.tsv"), tsv(entries, FILE_COLUMNS));
 	await writeFile(join(out, "packages.tsv"), tsv(packages, PACKAGE_COLUMNS));
-	await writeFile(join(out, "native.tsv"), tsv(codes, CODE_COLUMNS));
+	await writeFile(join(out, "native.tsv"), tsv(natives, NATIVE_COLUMNS));
 	await writeFile(join(out, "report.json"), `${JSON.stringify(result, null, "\t")}\n`);
-	await writeFile(join(out, "summary.md"), summary(result, entries, packages, codes, drift));
+	await writeFile(join(out, "summary.md"), summary(result, entries, packages, natives, drift));
 	for (const failure of failures) console.log(`::error title=Pi.app's contents::${failure}`);
 	for (const notice of notices) console.log(`::notice title=Pi.app's contents::${notice} (summary.md lists them)`);
 	console.log(`contents: ${total.files} files, ${mb(total.bytes)}; ${failures.length} failures`);
@@ -249,7 +248,7 @@ function byBytes(a: string, b: string): number {
 }
 
 /** The paths in the app of the native code the release's lists pin. */
-async function pinnedCode(): Promise<Set<string>> {
+async function pinnedNatives(): Promise<Set<string>> {
 	const pinned = new Set(["Contents/MacOS/Pi"]);
 	for (const line of await listLines("payload-code.txt")) pinned.add(RUNTIME + line.split("\t")[0]);
 	// `<sha256> <mode> <path>` for files; `folder …`, `link …` and `version …` lines name none.
@@ -338,36 +337,44 @@ function isPe(bytes: Buffer): boolean {
 
 /**
  * The rows of a native file. ELF and PE files are pinned by their bytes: one row, their sha256. A Mach-O file gets a
- * row per architecture, as lipo names and extracts them, with the code outside its signature and the signature as
- * codesign shows it; one lipo cannot read is a failure.
+ * row per architecture, with the code outside its signature and the signature as codesign shows it; one lipo cannot
+ * read is a failure.
  */
-function codeOf(path: string, full: string, format: Native, bytes: Buffer, failures: string[]): Code[] {
+function nativeOf(path: string, full: string, format: NativeFormat, bytes: Buffer, failures: string[]): NativeCode[] {
 	const none = { identifier: "-", team: "-", authority: "-", flags: "-", entitlements: "-", timestamp: "-" };
-	if (format !== "mach-o") return [{ path, format, arch: "-", code: sha256(bytes), ...none }];
-	const archs = run("lipo", ["-archs", full])?.trim().split(/\s+/);
-	if (archs === undefined) {
+	const whole = [{ path, format, arch: "-", code: sha256(bytes), ...none }];
+	if (format !== "mach-o") return whole;
+	const slices = slicesOf(full, bytes);
+	if (slices === undefined) {
 		failures.push(`${path} is native code (mach-o) that lipo cannot read`);
-		return [{ path, format, arch: "-", code: sha256(bytes), ...none }];
+		return whole;
 	}
-	return archs.map((arch) => ({
+	return [...slices].map(([arch, slice]) => ({
 		path,
 		format,
 		arch,
-		code: codeOutsideSignature(slice(full, arch, bytes)),
+		code: codeOutsideSignature(slice),
 		...signatureOf(full, arch),
 	}));
 }
 
 /**
- * The bytes of one architecture of a Mach-O file: the file itself when thin, else lipo's extract (the whole file if
- * lipo cannot extract it, whose hash then reads as new code).
+ * Each architecture of a Mach-O file with its bytes, as lipo names and extracts them (a thin file is its one slice),
+ * in the file's order; undefined when lipo cannot read the file.
  */
-function slice(full: string, arch: string, bytes: Buffer): Buffer {
-	if (THIN_MAGICS.has(bytes.readUInt32BE(0))) return bytes;
+function slicesOf(full: string, bytes: Buffer): Map<string, Buffer> | undefined {
+	const archs = run("lipo", ["-archs", full])?.trim().split(/\s+/);
+	if (archs === undefined) return undefined;
+	if (THIN_MAGICS.has(bytes.readUInt32BE(0))) return new Map([[archs[0]!, bytes]]);
 	const folder = mkdtempSync(join(tmpdir(), "contents-"));
 	try {
-		const output = join(folder, "slice");
-		return run("lipo", [full, "-thin", arch, "-output", output]) === undefined ? bytes : readFileSync(output);
+		const slices = new Map<string, Buffer>();
+		for (const arch of archs) {
+			const output = join(folder, arch);
+			if (run("lipo", [full, "-thin", arch, "-output", output]) === undefined) return undefined;
+			slices.set(arch, readFileSync(output));
+		}
+		return slices;
 	} finally {
 		rmSync(folder, { recursive: true, force: true });
 	}
@@ -377,39 +384,43 @@ function slice(full: string, arch: string, bytes: Buffer): Buffer {
  * The sha256 of a 64-bit Mach-O slice before its code signature, with the three fields a signature changes zeroed (the
  * signature's size, __LINKEDIT's vmsize and filesize): equal for two signatures of one build, whoever signed, so a diff
  * tells new code from a new signature. A file signed where the other was not differs: signing adds a load command. Any
- * other slice, or one whose load commands cannot be read, is hashed whole: a diff then says "new code", never "the
- * same code" wrongly.
+ * other slice, or one whose header it cannot follow, is hashed whole: a diff then says "new code", never "the same
+ * code" wrongly.
  */
 function codeOutsideSignature(slice: Buffer): string {
-	try {
-		if (slice.readUInt32LE(0) !== 0xfeedfacf) return sha256(slice);
-		const header = Buffer.from(slice.subarray(0, 32 + slice.readUInt32LE(20)));
-		let end = slice.length;
-		for (let index = 0, at = 32; index < slice.readUInt32LE(16); index++, at += header.readUInt32LE(at + 4)) {
-			const command = header.readUInt32LE(at);
-			if (command === 0x1d) {
-				// LC_CODE_SIGNATURE: where the signature starts, and its size.
-				end = header.readUInt32LE(at + 8);
-				header.writeUInt32LE(0, at + 12);
-			} else if (
-				command === 0x19 &&
-				header.toString("latin1", at + 8, at + 24).replace(/\0+$/, "") === "__LINKEDIT"
-			) {
-				// LC_SEGMENT_64 of __LINKEDIT: its vmsize and filesize.
-				header.writeBigUInt64LE(0n, at + 32);
-				header.writeBigUInt64LE(0n, at + 48);
-			}
+	if (slice.length < 32 || slice.readUInt32LE(0) !== 0xfeedfacf) return sha256(slice);
+	const commands = slice.readUInt32LE(16);
+	const header = Buffer.from(slice.subarray(0, 32 + slice.readUInt32LE(20)));
+	let end = slice.length;
+	for (let index = 0, at = 32; index < commands; index++) {
+		if (at + 8 > header.length) return sha256(slice);
+		const command = header.readUInt32LE(at);
+		const size = header.readUInt32LE(at + 4);
+		const signature = command === 0x1d; // LC_CODE_SIGNATURE
+		const linkedit =
+			command === 0x19 && header.toString("latin1", at + 8, at + 24).replace(/\0+$/, "") === "__LINKEDIT"; // LC_SEGMENT_64
+		// Each command lies within the header and holds the fields read of it (a command under 8 bytes would also never
+		// move the walk on); a header that breaks this is hashed whole.
+		if (size < 8 || at + size > header.length || (signature && size < 16) || (linkedit && size < 72)) {
+			return sha256(slice);
 		}
-		if (end < header.length || end > slice.length) return sha256(slice);
-		return createHash("sha256").update(header).update(slice.subarray(header.length, end)).digest("hex");
-	} catch {
-		// A read past the header's end: load commands this cannot follow.
-		return sha256(slice);
+		if (signature) {
+			// Where the signature starts, and its size.
+			end = header.readUInt32LE(at + 8);
+			header.writeUInt32LE(0, at + 12);
+		} else if (linkedit) {
+			// The segment's vmsize and filesize.
+			header.writeBigUInt64LE(0n, at + 32);
+			header.writeBigUInt64LE(0n, at + 48);
+		}
+		at += size;
 	}
+	if (end < header.length || end > slice.length) return sha256(slice);
+	return createHash("sha256").update(header).update(slice.subarray(header.length, end)).digest("hex");
 }
 
 /** One architecture's signature as codesign shows it; "-" for what it lacks, "unsigned" without one. */
-function signatureOf(full: string, arch: string): Omit<Code, "path" | "format" | "arch" | "code"> {
+function signatureOf(full: string, arch: string): Omit<NativeCode, "path" | "format" | "arch" | "code"> {
 	const shown = spawnSync("codesign", ["-dvv", "--arch", arch, full], { encoding: "utf8" });
 	if (shown.status !== 0) {
 		return { identifier: "unsigned", team: "-", authority: "-", flags: "-", entitlements: "-", timestamp: "-" };
@@ -466,6 +477,7 @@ function field(value: unknown, name: string): string {
 
 /** Text on one line: control characters (tabs and line breaks among them) become spaces. */
 function oneLine(text: string): string {
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it replaces.
 	return text.replace(/[\x00-\x1f\x7f]/g, " ");
 }
 
@@ -483,41 +495,6 @@ function componentTotals(entries: readonly Entry[]): Record<Component, Totals> {
 		totals[component].files += 1;
 	}
 	return totals;
-}
-
-/** A budget: at most `bytes` and `files` (scripts/payload-budget.txt). */
-type Budget = { readonly name: string; readonly bytes: number; readonly files: number };
-
-/** The budgets of the file at `path`: one for each component and one for the total, none twice. */
-async function budgetsOf(path: string): Promise<Budget[]> {
-	const budgets: Budget[] = [];
-	for (const line of (await readFile(path, "utf8")).split("\n")) {
-		if (line === "" || line.startsWith("#")) continue;
-		const match = /^(\S+)\s+(\d+(?:\.\d+)?)\s+(\d+)$/.exec(line);
-		if (match === null || (match[1] !== "total" && !COMPONENTS.includes(match[1] as Component))) {
-			throw new Error(`${path}: not a budget: ${line}`);
-		}
-		if (budgets.some(({ name }) => name === match[1])) throw new Error(`${path}: ${match[1]} has two budgets`);
-		budgets.push({ name: match[1]!, bytes: Number(match[2]) * 1e6, files: Number(match[3]) });
-	}
-	const missing = [...COMPONENTS, "total"].filter((name) => !budgets.some((budget) => budget.name === name));
-	if (missing.length > 0) throw new Error(`${path}: no budget for ${missing.join(", ")}`);
-	return budgets;
-}
-
-/** The budgets the totals exceed, said. */
-function overBudget(budgets: readonly Budget[], components: Record<Component, Totals>, total: Totals): string[] {
-	const over: string[] = [];
-	for (const budget of budgets) {
-		const found = budget.name === "total" ? total : components[budget.name as Component];
-		if (found.bytes > budget.bytes || found.files > budget.files) {
-			over.push(
-				`${budget.name} is ${mb(found.bytes)} in ${found.files} files, over its budget of ${mb(budget.bytes)} in ` +
-					`${budget.files} files (scripts/payload-budget.txt: raise it in the change that means the growth)`,
-			);
-		}
-	}
-	return over;
 }
 
 /** Every version the lock at `path` holds of each package name. */
@@ -593,11 +570,13 @@ function mb(bytes: number): string {
 	return `${(bytes / 1e6).toFixed(2)} MB`;
 }
 
-function signedMb(bytes: number): string {
+/** A change of size with its sign. */
+function deltaMb(bytes: number): string {
 	return `${bytes >= 0 ? "+" : "−"}${mb(Math.abs(bytes))}`;
 }
 
-function signed(count: number): string {
+/** A change of count with its sign. */
+function delta(count: number): string {
 	return count >= 0 ? `+${count}` : `−${-count}`;
 }
 
@@ -606,7 +585,7 @@ function summary(
 	result: Report,
 	entries: readonly Entry[],
 	packages: readonly Package[],
-	codes: readonly Code[],
+	natives: readonly NativeCode[],
 	drift: readonly Package[],
 ): string {
 	const lines = [`## Pi.app ${result.build.commit}`, ""];
@@ -630,10 +609,10 @@ function summary(
 		"| File | Arch | Code | Identifier | Team | Flags | Entitlements |",
 		"| -- | -- | -- | -- | -- | -- | -- |",
 	);
-	for (const code of codes) {
+	for (const native of natives) {
 		lines.push(
-			`| ${shortPath(code.path)} | ${code.arch} | ${code.code.slice(0, 12)} | ${code.identifier} | ${code.team} | ` +
-				`${code.flags} | ${code.entitlements} |`,
+			`| ${shortPath(native.path)} | ${native.arch} | ${native.code.slice(0, 12)} | ${native.identifier} | ` +
+				`${native.team} | ${native.flags} | ${native.entitlements} |`,
 		);
 	}
 	const wasm = entries.filter(({ kind }) => kind === "wasm");
@@ -674,15 +653,21 @@ const GROWTH_FILES = 500;
 
 const FILE_COUNT_SHARE = 0.05;
 
-/** A TSV row by its columns. */
-type Row = Readonly<Record<string, string>>;
+/** A row read back from a TSV file of the columns `Columns`: a cell for each. */
+type Row<Columns extends readonly string[]> = Readonly<Record<Columns[number], string>>;
+
+type FileRow = Row<typeof FILE_COLUMNS>;
+
+type PackageRow = Row<typeof PACKAGE_COLUMNS>;
+
+type NativeRow = Row<typeof NATIVE_COLUMNS>;
 
 /** A report as a diff reads it. */
 type Loaded = {
 	readonly report: Report;
-	readonly files: ReadonlyMap<string, Row>;
-	readonly packages: ReadonlyMap<string, Row>;
-	readonly codes: ReadonlyMap<string, Row>;
+	readonly files: ReadonlyMap<string, FileRow>;
+	readonly packages: ReadonlyMap<string, PackageRow>;
+	readonly natives: ReadonlyMap<string, NativeRow>;
 };
 
 /**
@@ -702,7 +687,7 @@ async function diff(previous: string, current: string): Promise<void> {
 	const table = ["| | Before | Now | Change |", "| -- | --: | --: | --: |"];
 	const row = (name: string, was: Totals, now: Totals): string =>
 		`| ${name} | ${mb(was.bytes)}, ${was.files} files | ${mb(now.bytes)}, ${now.files} files | ` +
-		`${signedMb(now.bytes - was.bytes)}, ${signed(now.files - was.files)} files |`;
+		`${deltaMb(now.bytes - was.bytes)}, ${delta(now.files - was.files)} files |`;
 	for (const name of COMPONENTS) {
 		const was = before.report.components[name];
 		const now = after.report.components[name];
@@ -712,7 +697,7 @@ async function diff(previous: string, current: string): Promise<void> {
 			(bytes > GROWTH_BYTES && bytes > GROWTH_SHARE * was.bytes) ||
 			Math.abs(now.files - was.files) > GROWTH_FILES
 		) {
-			const text = `${name} changed by ${signedMb(now.bytes - was.bytes)} and ${signed(now.files - was.files)} files`;
+			const text = `${name} changed by ${deltaMb(now.bytes - was.bytes)} and ${delta(now.files - was.files)} files`;
 			warnings.push({ rank: 2, text });
 		}
 	}
@@ -721,17 +706,17 @@ async function diff(previous: string, current: string): Promise<void> {
 		["Pi.dmg", before.report.dmgBytes, after.report.dmgBytes],
 		["Pi.zip", before.report.zipBytes, after.report.zipBytes],
 	] as const) {
-		if (was !== null && now !== null) table.push(`| ${name} | ${mb(was)} | ${mb(now)} | ${signedMb(now - was)} |`);
+		if (was !== null && now !== null) table.push(`| ${name} | ${mb(was)} | ${mb(now)} | ${deltaMb(now - was)} |`);
 	}
 	const files = after.report.total.files - before.report.total.files;
 	if (Math.abs(files) > FILE_COUNT_SHARE * before.report.total.files) {
 		warnings.push({
 			rank: 2,
-			text: `the file count changed by ${signed(files)} (${before.report.total.files} before)`,
+			text: `the file count changed by ${delta(files)} (${before.report.total.files} before)`,
 		});
 	}
 	const sections = [
-		...codeChanges(before, after, warnings),
+		...nativeChanges(before, after, warnings),
 		"",
 		...packageChanges(before, after, warnings),
 		"",
@@ -760,9 +745,9 @@ async function diff(previous: string, current: string): Promise<void> {
 async function load(folder: string): Promise<Loaded> {
 	return {
 		report: reportOf(parsed(await readFile(join(folder, "report.json"), "utf8")), folder),
-		files: await rows(join(folder, "files.tsv"), FILE_COLUMNS, ["size"], (row) => row.path!),
-		packages: await rows(join(folder, "packages.tsv"), PACKAGE_COLUMNS, ["files", "bytes"], (row) => row.folder!),
-		codes: await rows(join(folder, "native.tsv"), CODE_COLUMNS, [], (row) => `${row.path}\t${row.arch}`),
+		files: await rows(join(folder, "files.tsv"), FILE_COLUMNS, ["size"], (row) => row.path),
+		packages: await rows(join(folder, "packages.tsv"), PACKAGE_COLUMNS, ["files", "bytes"], (row) => row.folder),
+		natives: await rows(join(folder, "native.tsv"), NATIVE_COLUMNS, [], (row) => `${row.path}\t${row.arch}`),
 	};
 }
 
@@ -803,19 +788,21 @@ function reportOf(value: unknown, folder: string): Report {
  * A TSV file's rows by the key `keyOf` gives, refused unless its header is `columns`, each line has a cell for each,
  * the `counts` columns hold counts and no key comes twice.
  */
-async function rows(
+async function rows<Columns extends readonly string[]>(
 	path: string,
-	columns: readonly string[],
-	counts: readonly string[],
-	keyOf: (row: Row) => string,
-): Promise<Map<string, Row>> {
+	columns: Columns,
+	counts: readonly Columns[number][],
+	keyOf: (row: Row<Columns>) => string,
+): Promise<Map<string, Row<Columns>>> {
 	const [header, ...lines] = (await readFile(path, "utf8")).split("\n").filter((line) => line !== "");
 	if (header !== columns.join("\t")) throw new Error(`${path} has not the columns ${columns.join(", ")}`);
-	const found = new Map<string, Row>();
+	const found = new Map<string, Row<Columns>>();
 	for (const [index, line] of lines.entries()) {
 		const cells = line.split("\t");
-		const row = Object.fromEntries(columns.map((column, at) => [column, cells[at] ?? ""]));
-		if (cells.length !== columns.length || counts.some((column) => !/^\d+$/.test(row[column]!))) {
+		if (cells.length !== columns.length) throw new Error(`${path}: line ${index + 2} is not a row of it`);
+		// A cell for each column: the check above.
+		const row = Object.fromEntries(columns.map((column, at) => [column, cells[at]])) as Row<Columns>;
+		if (counts.some((column) => !/^\d+$/.test(row[column]))) {
 			throw new Error(`${path}: line ${index + 2} is not a row of it`);
 		}
 		const key = keyOf(row);
@@ -830,7 +817,7 @@ function isTeam(team: string): boolean {
 	return /^[A-Z0-9]{10}$/.test(team);
 }
 
-function codeChanges(before: Loaded, after: Loaded, warnings: Warning[]): string[] {
+function nativeChanges(before: Loaded, after: Loaded, warnings: Warning[]): string[] {
 	const lines: string[] = [];
 	const was = before.report.team;
 	const now = after.report.team;
@@ -840,9 +827,9 @@ function codeChanges(before: Loaded, after: Loaded, warnings: Warning[]): string
 	// Signatures compare within one team: a release against an ad hoc build, or across a change of team, differs in
 	// each file.
 	const sameTeam = was === now;
-	for (const [key, row] of after.codes) {
-		const old = before.codes.get(key);
-		const name = `${shortPath(row.path!)} (${row.arch})`;
+	for (const [key, row] of after.natives) {
+		const old = before.natives.get(key);
+		const name = `${shortPath(row.path)} (${row.arch})`;
 		if (old === undefined) {
 			lines.push(`- added ${name}`);
 			warnings.push({ rank: 0, text: `native code added: ${name}` });
@@ -858,14 +845,14 @@ function codeChanges(before: Loaded, after: Loaded, warnings: Warning[]): string
 		}
 		const same = old.code === row.code;
 		lines.push(`- ${name}: ${same ? "the same code" : "new code"}`);
-		if (!same && sameVersion(before, after, row.path!)) {
+		if (!same && sameVersion(before, after, row.path)) {
 			warnings.push({ rank: 0, text: `native code changed in a package at the same version: ${name}` });
 		}
 	}
-	for (const [key, row] of before.codes) {
-		if (after.codes.has(key)) continue;
-		lines.push(`- removed ${shortPath(row.path!)} (${row.arch})`);
-		warnings.push({ rank: 0, text: `native code removed: ${shortPath(row.path!)} (${row.arch})` });
+	for (const [key, row] of before.natives) {
+		if (after.natives.has(key)) continue;
+		lines.push(`- removed ${shortPath(row.path)} (${row.arch})`);
+		warnings.push({ rank: 0, text: `native code removed: ${shortPath(row.path)} (${row.arch})` });
 	}
 	return ["Native code (its bytes outside the signature):", "", ...lines];
 }
@@ -874,12 +861,12 @@ function codeChanges(before: Loaded, after: Loaded, warnings: Warning[]): string
 function sameVersion(before: Loaded, after: Loaded, path: string): boolean {
 	const now = after.files.get(path);
 	if (now === undefined || now.component !== "third-party" || now.package === "-") return false;
-	const version = after.packages.get(now.package!)?.version;
-	return version !== undefined && version !== "-" && before.packages.get(now.package!)?.version === version;
+	const version = after.packages.get(now.package)?.version;
+	return version !== undefined && version !== "-" && before.packages.get(now.package)?.version === version;
 }
 
 /** At most `limit` names of a list, and how many more. */
-function some(names: readonly string[], limit = 8): string {
+function firstNames(names: readonly string[], limit = 8): string {
 	return names.length <= limit
 		? names.join(", ")
 		: `${names.slice(0, limit).join(", ")} and ${names.length - limit} more`;
@@ -898,7 +885,7 @@ function packageChanges(before: Loaded, after: Loaded, warnings: Warning[]): str
 			lines.push(`- added ${folder} ${now.version} (${mb(Number(now.bytes))}, ${now.files} files)`);
 			added.push(`${folder} ${now.version}`);
 		} else if (was.version !== now.version) {
-			const major = was.version!.split(".")[0] !== now.version!.split(".")[0];
+			const major = was.version.split(".")[0] !== now.version.split(".")[0];
 			lines.push(`- ${folder} ${was.version} → ${now.version}${major ? " (major)" : ""}`);
 			if (major) majors.push(`${folder} ${was.version} → ${now.version}`);
 		}
@@ -914,21 +901,21 @@ function packageChanges(before: Loaded, after: Loaded, warnings: Warning[]): str
 		[majors, "at another major version"],
 		[drifted, "newly at versions the lock does not hold"],
 	] as const) {
-		if (list.length > 0) warnings.push({ rank: 1, text: `${list.length} packages ${said}: ${some(list)}` });
+		if (list.length > 0) warnings.push({ rank: 1, text: `${list.length} packages ${said}: ${firstNames(list)}` });
 	}
 	return ["Packages:", "", ...(lines.length > 0 ? lines : ["- no package added, removed or at another version"])];
 }
 
 function fileChanges(before: Loaded, after: Loaded, warnings: Warning[]): string[] {
-	const added = [...after.files.values()].filter(({ path }) => !before.files.has(path!));
-	const removed = [...before.files.values()].filter(({ path }) => !after.files.has(path!));
+	const added = [...after.files.values()].filter(({ path }) => !before.files.has(path));
+	const removed = [...before.files.values()].filter(({ path }) => !after.files.has(path));
 	const resigned = new Set([...after.files.keys()].filter((path) => signedAgain(before, after, path)));
 	const changed = [...after.files.values()].filter(({ path, sha256: hash, mode }) => {
-		const was = before.files.get(path!);
-		return was !== undefined && (was.sha256 !== hash || was.mode !== mode) && !resigned.has(path!);
+		const was = before.files.get(path);
+		return was !== undefined && (was.sha256 !== hash || was.mode !== mode) && !resigned.has(path);
 	});
 	const wasm = (files: Loaded["files"]): Set<string> =>
-		new Set([...files.values()].filter(({ kind }) => kind === "wasm").map(({ path }) => path!));
+		new Set([...files.values()].filter(({ kind }) => kind === "wasm").map(({ path }) => path));
 	const wasmBefore = wasm(before.files);
 	const wasmAfter = wasm(after.files);
 	for (const path of wasmAfter) {
@@ -958,19 +945,19 @@ function signedAgain(before: Loaded, after: Loaded, path: string): boolean {
 	const was = before.files.get(path);
 	const now = after.files.get(path)!;
 	if (was === undefined || was.sha256 === now.sha256 || was.mode !== now.mode) return false;
-	const slices = (codes: Loaded["codes"]): Map<string, string> =>
-		new Map([...codes.values()].filter((row) => row.path === path).map((row) => [row.arch!, row.code!]));
-	const old = slices(before.codes);
-	const current = slices(after.codes);
+	const slices = (natives: Loaded["natives"]): Map<string, string> =>
+		new Map([...natives.values()].filter((row) => row.path === path).map((row) => [row.arch, row.code]));
+	const old = slices(before.natives);
+	const current = slices(after.natives);
 	return current.size > 0 && current.size === old.size && [...current].every(([arch, code]) => old.get(arch) === code);
 }
 
 /** Files grouped by their package, or by their folder outside node_modules: the largest groups first. */
-function grouped(title: string, files: readonly Row[]): string[] {
+function grouped(title: string, files: readonly FileRow[]): string[] {
 	if (files.length === 0) return [];
 	const groups = new Map<string, Totals>();
 	for (const { path, package: folder, size } of files) {
-		const group = folder !== "-" ? `node_modules/${folder}` : shortPath(dirname(path!));
+		const group = folder !== "-" ? `node_modules/${folder}` : shortPath(dirname(path));
 		const found = groups.get(group) ?? { bytes: 0, files: 0 };
 		groups.set(group, { bytes: found.bytes + Number(size), files: found.files + 1 });
 	}
@@ -989,7 +976,6 @@ const { positionals, values } = parseArgs({
 	options: {
 		dmg: { type: "string" },
 		zip: { type: "string" },
-		budget: { type: "string", default: join(SCRIPTS, "payload-budget.txt") },
 		lock: { type: "string", default: join(SCRIPTS, "..", "..", "..", "package-lock.json") },
 	},
 });
@@ -1001,7 +987,7 @@ try {
 		await diff(first, second);
 	} else {
 		console.error(
-			"usage: contents.ts report <Pi.app> <out> [--dmg <file>] [--zip <file>] [--budget <file>] [--lock <file>]\n" +
+			"usage: contents.ts report <Pi.app> <out> [--dmg <file>] [--zip <file>] [--lock <file>]\n" +
 				"       contents.ts diff <previous out> <out>",
 		);
 		process.exitCode = 2;

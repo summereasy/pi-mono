@@ -1,6 +1,8 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2154 # lib.sh's variables ($scratch, $feed, $key, $dl): test-scripts.sh sources it first
 # scripts/contents.ts's report, its rules and its diff, and scripts/contents.sh with scripts/previous-contents.sh, on a
 # small app: the app's executable and Node (copies of /usr/bin/true, Mach-O files the lists pin), build.json and one
-# package, checked against a budget and a lock of their own (ERNDL-1089). A stand-in `gh` answers from JSON files
+# package, checked against a lock of its own (ERNDL-1089). A stand-in `gh` answers from JSON files
 # through jq, as gh's --jq does, so previous-contents.sh's own filters run.
 
 # Never the test job's own summary; a repository of the tests' own.
@@ -8,7 +10,7 @@ unset GITHUB_STEP_SUMMARY GITHUB_RUN_ID
 export GITHUB_REPOSITORY=test/pi
 modules=Contents/Resources/runtime/p4/node_modules
 
-# A Pi.app at $1 that passes the report's rules, with package `a` 1.0.0, which the lock holds; budgets roomy for it.
+# A Pi.app at $1 that passes the report's rules, with package `a` 1.0.0, which the lock holds.
 contents_app() {
 	local runtime="$1/Contents/Resources/runtime"
 	mkdir -p "$1/Contents/MacOS" "$runtime/node/bin" "$runtime/p4/node_modules/a"
@@ -16,7 +18,6 @@ contents_app() {
 	cp /usr/bin/true "$runtime/node/bin/node"
 	echo '{ "commit": "1111111111111111111111111111111111111111", "node": "v26.13.1" }' >"$runtime/build.json"
 	package a 1.0.0 "$1"
-	budget 100 1000
 	echo '{ "packages": { "node_modules/a": { "version": "1.0.0" } } }' >"$scratch/lock.json"
 }
 
@@ -28,18 +29,9 @@ package() {
 	echo 'export const value = 1;' >"$folder/index.js"
 }
 
-# A budget of $1 megabytes in $2 files for every component and the total.
-budget() {
-	local name
-	: >"$scratch/budget.txt"
-	for name in app sparkle runtime node daemons p4 earendil third-party total; do
-		echo "$name $1 $2" >>"$scratch/budget.txt"
-	done
-}
-
-# What the report of the app at $1 into $2 says, with the scratch budget and lock.
+# What the report of the app at $1 into $2 says, with the scratch lock.
 report() {
-	node scripts/contents.ts report "$1" "$2" --budget "$scratch/budget.txt" --lock "$scratch/lock.json"
+	node scripts/contents.ts report "$1" "$2" --lock "$scratch/lock.json"
 }
 
 # What the report of the fixture app says after `$@` changed it (run in the app's payload's node_modules).
@@ -88,13 +80,34 @@ test_native_code_lipo_cannot_read_fails_and_the_report_is_written() {
 	[ -s "$scratch/out/report.json" ] || fail "no report"
 }
 
-test_a_component_over_its_budget_fails() {
-	expect_failure "third-party is 0.00 MB in 2 files, over its budget of 1.00 MB in 1 files" \
-		report_after bash -c "sed -i '' 's/^third-party .*/third-party 1 1/' '$scratch/budget.txt'"
+# A Mach-O header with 2^32-1 load commands of size 0: the code hash falls back to the whole file at once, not after
+# walking them all (minutes).
+test_a_load_command_of_size_0_does_not_stall_the_code_hash() {
+	local said
+	contents_app "$scratch/Pi.app"
+	{
+		printf '\xcf\xfa\xed\xfe\x0c\0\0\x01\0\0\0\0\x02\0\0\0\xff\xff\xff\xff\x50\0\0\0'
+		head -c 88 /dev/zero
+	} >"$scratch/Pi.app/$modules/a/stall"
+	said="$(scripts/bounded 20 node scripts/contents.ts report "$scratch/Pi.app" "$scratch/out" \
+		--lock "$scratch/lock.json" 2>&1)" && fail "succeeded: $said"
+	grep -qF "node_modules/a/stall is native code (mach-o) that no list pins" <<<"$said" || fail "$said"
+	grep -q $'/a/stall\tmach-o\t[^\t]*\t'"$(shasum -a 256 <"$scratch/Pi.app/$modules/a/stall" | cut -c1-64)" \
+		"$scratch/out/native.tsv" || fail "$(grep stall "$scratch/out/native.tsv")"
 }
 
-test_a_budget_without_every_component_fails() {
-	expect_failure "no budget for app, sparkle" report_after bash -c "echo 'total 1 100' >'$scratch/budget.txt'"
+# A header of one command, a code signature too short for its fields: its offset would be read from the header's bytes
+# after it. The code hash falls back to the whole file.
+test_a_load_command_too_short_for_its_fields_is_hashed_whole() {
+	contents_app "$scratch/Pi.app"
+	{
+		printf '\xcf\xfa\xed\xfe\x0c\0\0\x01\0\0\0\0\x02\0\0\0\x01\0\0\0\x18\0\0\0\0\0\0\0\0\0\0\0'
+		printf '\x1d\0\0\0\x08\0\0\0\x99\0\0\0\x10\0\0\0\0\0\0\0\0\0\0\0'
+		head -c 144 /dev/zero
+	} >"$scratch/Pi.app/$modules/a/short"
+	report "$scratch/Pi.app" "$scratch/out" >/dev/null 2>&1 || true
+	grep -q $'/a/short\tmach-o\t[^\t]*\t'"$(shasum -a 256 <"$scratch/Pi.app/$modules/a/short" | cut -c1-64)" \
+		"$scratch/out/native.tsv" || fail "$(grep short "$scratch/out/native.tsv")"
 }
 
 test_a_version_the_lock_lacks_is_noted() {
@@ -113,7 +126,7 @@ test_the_apps_text_stays_on_one_line_and_its_json_never_stops_the_report() {
 	contents_app "$scratch/Pi.app"
 	echo null >"$runtime/build.json"
 	mkdir -p "$runtime/p4/node_modules/b" "$runtime/p4/node_modules/c" "$runtime/p4/node_modules/d"
-	echo '{ "name": "b", "version": "1.0.0\tinjected\nrow" }' >"$runtime/p4/node_modules/b/package.json"
+	printf '%s\n' '{ "name": "b", "version": "1.0.0\tinjected\nrow" }' >"$runtime/p4/node_modules/b/package.json"
 	printf '\xef\xbb\xbf{ "name": "c", "version": "2.0.0" }' >"$runtime/p4/node_modules/c/package.json"
 	echo '{ "version": ' >"$runtime/p4/node_modules/d/package.json"
 	ln -s $'target\n::warning::injected' "$runtime/p4/node_modules/a/link"
@@ -264,18 +277,22 @@ test_the_diff_warns_on_new_drift_only() {
 }
 
 test_the_diff_refuses_reports_not_of_its_shape() {
+	local row
 	contents_app "$scratch/Pi.app"
 	report "$scratch/Pi.app" "$scratch/before" >/dev/null
 	report "$scratch/Pi.app" "$scratch/after" >/dev/null
 	cp -R "$scratch/before" "$scratch/good"
-	sed -i '' 's/"format": 1/"format": 0/' "$scratch/before/report.json"
-	expect_failure "report.json is not a report of format 1" node scripts/contents.ts diff "$scratch/before" "$scratch/after"
+	sed -i '' 's/"format": 2/"format": 1/' "$scratch/before/report.json"
+	expect_failure "report.json is not a report of format 2" \
+		node scripts/contents.ts diff "$scratch/before" "$scratch/after"
 	rm -rf "$scratch/before" && cp -R "$scratch/good" "$scratch/before"
-	sed -n 2p "$scratch/before/packages.tsv" | sed 's/$/\textra/' >>"$scratch/before/packages.tsv"
+	row="$(sed -n 2p "$scratch/before/packages.tsv")"
+	printf '%s\textra\n' "$row" >>"$scratch/before/packages.tsv"
 	expect_failure "packages.tsv: line 3 is not a row of it" \
 		node scripts/contents.ts diff "$scratch/before" "$scratch/after"
 	rm -rf "$scratch/before" && cp -R "$scratch/good" "$scratch/before"
-	tail -1 "$scratch/before/files.tsv" >>"$scratch/before/files.tsv"
+	row="$(tail -1 "$scratch/before/files.tsv")"
+	printf '%s\n' "$row" >>"$scratch/before/files.tsv"
 	expect_failure "repeats a row" node scripts/contents.ts diff "$scratch/before" "$scratch/after"
 }
 
@@ -283,9 +300,9 @@ test_the_diff_refuses_reports_not_of_its_shape() {
 # $scratch/gh/calls and downloads run N's report from $scratch/gh/report-N. Every call fails while $scratch/gh/down
 # exists, a call answered from <name>.json while $scratch/gh/down-<name> does. This run is 9, started at
 # 2026-12-10T10:00:00Z. The runs, as the API lists them for each event:
-#   schedule:           8 (started after this run), 5 (with a report)
-#   workflow_dispatch:  7 (a push, listed anyway), 4 (another branch), 6 (its report expired), 3 (with a report,
-#                       newer than 5: the runs of both events are taken newest first)
+#   schedule:           8 (started after this run), 5 (with a report of each name)
+#   workflow_dispatch:  7 (a push, listed anyway), 4 (another branch), 6 (its report expired), 3 (with a
+#                       `Pi-contents` report, newer than 5: the runs of both events are taken newest first)
 stand_in_gh() {
 	local data="$scratch/gh"
 	mkdir -p "$scratch/bin" "$data"
@@ -298,18 +315,24 @@ stand_in_gh() {
 				"$1" "$2" "$3" "$4")")
 			shift 4
 		done
-		(IFS=,; echo "{ \"workflow_runs\": [ ${listed[*]} ] }") >"$data/runs-$event.json"
+		(
+			IFS=,
+			echo "{ \"workflow_runs\": [ ${listed[*]} ] }"
+		) >"$data/runs-$event.json"
 	}
 	runs schedule 8 schedule main 2026-12-10T11:00:00Z 5 schedule main 2026-12-08T03:30:00Z
 	runs workflow_dispatch 7 push main 2026-12-09T20:00:00Z 4 workflow_dispatch other 2026-12-09T13:00:00Z \
 		6 workflow_dispatch main 2026-12-09T12:00:00Z 3 workflow_dispatch main 2026-12-09T09:00:00Z
 	echo '{ "created_at": "2026-12-10T10:00:00Z" }' >"$data/run-9.json"
-	for id in 8 7 5 4 3; do
+	for id in 8 7 4 3; do
 		echo '{ "artifacts": [ { "name": "Pi-contents", "expired": false } ] }' >"$data/artifacts-$id.json"
 	done
+	echo '{ "artifacts": [ { "name": "Pi-contents", "expired": false },
+		{ "name": "Pi-contents-build", "expired": false } ] }' >"$data/artifacts-5.json"
 	echo '{ "artifacts": [ { "name": "Pi-contents", "expired": true } ] }' >"$data/artifacts-6.json"
 	contents_app "$scratch/Pi.app"
 	report "$scratch/Pi.app" "$data/report-3" >/dev/null
+	cp -R "$data/report-3" "$data/report-5"
 	cat >"$scratch/bin/gh" <<-GH
 		#!/bin/bash
 		set -euo pipefail
@@ -341,7 +364,7 @@ stand_in_gh() {
 
 test_the_previous_report_is_the_newest_signed_run_on_main_before_this_one_with_one() {
 	stand_in_gh
-	[ "$(PATH="$scratch/bin:$PATH" GITHUB_RUN_ID=9 scripts/previous-contents.sh "$scratch/previous")" = 3 ] ||
+	[ "$(PATH="$scratch/bin:$PATH" GITHUB_RUN_ID=9 scripts/previous-contents.sh Pi-contents "$scratch/previous")" = 3 ] ||
 		fail "did not pick run 3: $(cat "$scratch/gh/calls")"
 	[ -f "$scratch/previous/report.json" ] || fail "did not download run 3's report"
 	grep -q "runs?branch=main&status=success&event=schedule&created=" "$scratch/gh/calls" ||
@@ -349,11 +372,19 @@ test_the_previous_report_is_the_newest_signed_run_on_main_before_this_one_with_o
 	! grep -qE "runs/(8|7|4)/artifacts" "$scratch/gh/calls" || fail "asked a run it must skip: $(cat "$scratch/gh/calls")"
 }
 
+# The build job's report is compared with a build job's: run 3 has only verify's.
+test_the_previous_report_is_one_of_the_same_name() {
+	stand_in_gh
+	local found
+	found="$(PATH="$scratch/bin:$PATH" GITHUB_RUN_ID=9 scripts/previous-contents.sh Pi-contents-build "$scratch/previous")"
+	[ "$found" = 5 ] || fail "did not pick run 5: $(cat "$scratch/gh/calls")"
+}
+
 test_a_failed_query_for_one_event_fails_the_lookup() {
 	stand_in_gh
 	touch "$scratch/gh/down-runs-schedule"
-	PATH="$scratch/bin:$PATH" GITHUB_RUN_ID=9 scripts/previous-contents.sh "$scratch/previous" >/dev/null 2>&1 &&
-		fail "the lookup went on without the schedule's runs"
+	PATH="$scratch/bin:$PATH" GITHUB_RUN_ID=9 scripts/previous-contents.sh Pi-contents "$scratch/previous" \
+		>/dev/null 2>&1 && fail "the lookup went on without the schedule's runs"
 	true
 }
 
@@ -363,7 +394,7 @@ test_contents_sh_diffs_and_summarizes_even_when_a_rule_failed() {
 	cp /usr/bin/true "$scratch/Pi.app/$modules/a/tool"
 	: >"$scratch/summary.md"
 	said="$(PATH="$scratch/bin:$PATH" GITHUB_STEP_SUMMARY="$scratch/summary.md" GITHUB_RUN_ID=9 \
-		scripts/contents.sh "$scratch/Pi.app" "$scratch/out" 2>&1)" && fail "succeeded: $said"
+		scripts/contents.sh "$scratch/Pi.app" "$scratch/out" Pi-contents 2>&1)" && fail "succeeded: $said"
 	grep -qF "that no list pins" "$scratch/summary.md" || fail "the summary lacks the report"
 	grep -qF "Compared with the nightly of run 3." "$scratch/summary.md" || fail "the summary lacks the diff"
 	grep -qF "native code added: node_modules/a/tool" <<<"$said" || fail "$said"
@@ -373,7 +404,7 @@ test_contents_sh_without_a_previous_report_says_so() {
 	stand_in_gh
 	rm "$scratch/gh/runs-"*.json
 	echo '{ "workflow_runs": [] }' | tee "$scratch/gh/runs-schedule.json" >"$scratch/gh/runs-workflow_dispatch.json"
-	PATH="$scratch/bin:$PATH" scripts/contents.sh "$scratch/Pi.app" "$scratch/out" >/dev/null 2>&1 ||
+	PATH="$scratch/bin:$PATH" scripts/contents.sh "$scratch/Pi.app" "$scratch/out" Pi-contents >/dev/null 2>&1 ||
 		fail "a report within the rules failed"
 	grep -qF "no earlier signed nightly has a contents report" "$scratch/out/diff.md" ||
 		fail "$(cat "$scratch/out/diff.md")"
@@ -383,20 +414,21 @@ test_contents_sh_keeps_the_reports_status_when_the_fetch_fails() {
 	local said
 	stand_in_gh
 	touch "$scratch/gh/down"
-	said="$(PATH="$scratch/bin:$PATH" scripts/contents.sh "$scratch/Pi.app" "$scratch/out" 2>&1)" ||
+	said="$(PATH="$scratch/bin:$PATH" scripts/contents.sh "$scratch/Pi.app" "$scratch/out" Pi-contents 2>&1)" ||
 		fail "a failed fetch failed the report: $said"
 	grep -qF "the previous nightly's contents report could not be fetched" <<<"$said" || fail "$said"
 	cp /usr/bin/true "$scratch/Pi.app/$modules/a/tool"
-	PATH="$scratch/bin:$PATH" scripts/contents.sh "$scratch/Pi.app" "$scratch/out2" >/dev/null 2>&1 &&
+	PATH="$scratch/bin:$PATH" scripts/contents.sh "$scratch/Pi.app" "$scratch/out2" Pi-contents >/dev/null 2>&1 &&
 		fail "a failed rule passed when the fetch failed"
 	true
 }
 
 test_contents_sh_refuses_an_output_it_cannot_make() {
 	contents_app "$scratch/Pi.app"
-	expect_failure "$scratch/missing is not a folder" scripts/contents.sh "$scratch/Pi.app" "$scratch/missing/out"
+	expect_failure "$scratch/missing is not a folder" \
+		scripts/contents.sh "$scratch/Pi.app" "$scratch/missing/out" Pi-contents
 	mkdir "$scratch/out"
 	echo kept >"$scratch/out/diff.md"
-	expect_failure "/out exists" scripts/contents.sh "$scratch/Pi.app" "$scratch/out"
+	expect_failure "/out exists" scripts/contents.sh "$scratch/Pi.app" "$scratch/out" Pi-contents
 	[ "$(cat "$scratch/out/diff.md")" = kept ] || fail "an existing output was written to"
 }
