@@ -1,7 +1,9 @@
+import type { StopReason } from "@earendil-works/pi-ai";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { AgentSession } from "../src/core/agent-session.ts";
 import type { ReadonlyFooterDataProvider } from "../src/core/footer-data-provider.ts";
+import type { SessionEntry } from "../src/core/session-manager.ts";
 import { FooterComponent, formatCwdForFooter } from "../src/modes/interactive/components/footer.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
@@ -104,6 +106,38 @@ function createFooterData(providerCount: number): ReadonlyFooterDataProvider {
 	};
 
 	return provider;
+}
+
+/** Assistant reply entry with the timing, usage split and content the footer's speed readout reads. */
+function assistantEntry(
+	output: number,
+	fields: {
+		durationMs?: number;
+		firstTokenMs?: number;
+		stopReason?: StopReason;
+		reasoning?: number;
+		thinking?: string;
+	} = {},
+): SessionEntry {
+	const { durationMs, firstTokenMs, stopReason, reasoning, thinking } = fields;
+	return {
+		type: "message",
+		message: {
+			role: "assistant",
+			content: thinking === undefined ? [] : [{ type: "thinking", thinking }],
+			usage: {
+				input: 100,
+				output,
+				cacheRead: 0,
+				cacheWrite: 0,
+				cost: { total: 0 },
+				...(reasoning === undefined ? {} : { reasoning }),
+			},
+			...(durationMs === undefined ? {} : { durationMs }),
+			...(firstTokenMs === undefined ? {} : { firstTokenMs }),
+			...(stopReason === undefined ? {} : { stopReason }),
+		},
+	} as unknown as SessionEntry;
 }
 
 describe("formatCwdForFooter", () => {
@@ -278,5 +312,74 @@ describe("FooterComponent width handling", () => {
 
 		expect(stats).toContain("$1.234");
 		expect(stats).not.toContain("(sub)");
+	});
+
+	it("shows the latest reply's decode speed next to output tokens", () => {
+		const session = createSession({ sessionName: "" });
+		session.sessionManager
+			.getEntries()
+			.push(assistantEntry(900, { durationMs: 6_000, firstTokenMs: 1_000, stopReason: "stop" }));
+		const footer = new FooterComponent(session, createFooterData(1));
+
+		expect(stripAnsi(footer.render(120)[1])).toContain("↑100 ↓900 180t/s 12.3%");
+	});
+
+	it("uses the full duration when the reply has no first-token timing", () => {
+		const session = createSession({ sessionName: "" });
+		session.sessionManager.getEntries().push(assistantEntry(120, { durationMs: 2_000, stopReason: "stop" }));
+		const footer = new FooterComponent(session, createFooterData(1));
+
+		expect(stripAnsi(footer.render(120)[1])).toContain("↓120 60t/s");
+	});
+
+	it("shows speeds below ten tokens per second with one decimal", () => {
+		const session = createSession({ sessionName: "" });
+		session.sessionManager
+			.getEntries()
+			.push(assistantEntry(4, { durationMs: 1_000, firstTokenMs: 500, stopReason: "stop" }));
+		const footer = new FooterComponent(session, createFooterData(1));
+
+		expect(stripAnsi(footer.render(120)[1])).toContain("↓4 8.0t/s");
+	});
+
+	it("leaves out reasoning tokens the reply did not stream", () => {
+		const session = createSession({ sessionName: "" });
+		session.sessionManager
+			.getEntries()
+			.push(assistantEntry(1_000, { durationMs: 5_000, firstTokenMs: 1_000, stopReason: "stop", reasoning: 600 }));
+		const footer = new FooterComponent(session, createFooterData(1));
+
+		expect(stripAnsi(footer.render(120)[1])).toContain("↓1.0k 100t/s");
+	});
+
+	it("counts reasoning tokens the reply streamed as thinking", () => {
+		const session = createSession({ sessionName: "" });
+		session.sessionManager.getEntries().push(
+			assistantEntry(1_000, {
+				durationMs: 5_000,
+				firstTokenMs: 1_000,
+				stopReason: "stop",
+				reasoning: 600,
+				thinking: "deliberating",
+			}),
+		);
+		const footer = new FooterComponent(session, createFooterData(1));
+
+		expect(stripAnsi(footer.render(120)[1])).toContain("↓1.0k 250t/s");
+	});
+
+	it("follows the latest reply and shows no speed when it cannot be measured", () => {
+		const session = createSession({ sessionName: "" });
+		const entries = session.sessionManager.getEntries();
+		entries.push(assistantEntry(900, { durationMs: 6_000, firstTokenMs: 1_000, stopReason: "stop" }));
+		const footer = new FooterComponent(session, createFooterData(1));
+
+		expect(stripAnsi(footer.render(120)[1])).toContain("180t/s");
+
+		entries.push(assistantEntry(300, { durationMs: 1_000, firstTokenMs: 500, stopReason: "stop" }));
+		expect(stripAnsi(footer.render(120)[1])).toContain("600t/s");
+
+		entries.push(assistantEntry(400, { durationMs: 1_000, firstTokenMs: 100, stopReason: "error" }));
+		expect(stripAnsi(footer.render(120)[1])).not.toContain("t/s");
 	});
 });

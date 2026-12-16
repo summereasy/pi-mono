@@ -166,4 +166,46 @@ describe("AssistantMessageEventStream timing", () => {
 		stream.push({ type: "done", reason: "stop", message: late });
 		expect(late.durationMs).toBeUndefined();
 	});
+
+	it("records time to the first non-empty delta alongside durationMs", async () => {
+		const stream = new AssistantMessageEventStream();
+		const answer = message(Date.now());
+		stream.push({ type: "start", partial: answer });
+		await sleep(15);
+		stream.push({ type: "text_start", contentIndex: 0, partial: answer });
+		await sleep(15);
+		stream.push({ type: "text_delta", contentIndex: 0, delta: "a", partial: answer });
+		await sleep(30);
+		stream.push({ type: "text_delta", contentIndex: 0, delta: "b", partial: answer });
+		stream.push({ type: "done", reason: "stop", message: answer });
+		// The start event and the later delta must not move the first-token mark.
+		expect(answer.firstTokenMs).toBeGreaterThanOrEqual(20);
+		expect(answer.durationMs! - answer.firstTokenMs!).toBeGreaterThanOrEqual(20);
+	});
+
+	it("leaves firstTokenMs unset when the response streamed no non-empty delta", () => {
+		const stream = new AssistantMessageEventStream();
+		const answer = message(Date.now());
+		stream.push({ type: "start", partial: answer });
+		stream.push({ type: "text_start", contentIndex: 0, partial: answer });
+		stream.push({ type: "text_delta", contentIndex: 0, delta: "", partial: answer });
+		stream.push({ type: "text_end", contentIndex: 0, content: "whole block", partial: answer });
+		stream.push({ type: "done", reason: "stop", message: answer });
+		expect(answer.durationMs).toBeDefined();
+		expect(answer.firstTokenMs).toBeUndefined();
+	});
+
+	it("keeps the firstTokenMs of an already-timed message when forwarding it", () => {
+		const inner = new AssistantMessageEventStream();
+		const answer = message(Date.now());
+		inner.push({ type: "text_delta", contentIndex: 0, delta: "a", partial: answer });
+		inner.push({ type: "done", reason: "stop", message: answer });
+		const measured = answer.firstTokenMs;
+		expect(measured).toBeDefined();
+
+		const outer = new AssistantMessageEventStream();
+		outer.push({ type: "text_delta", contentIndex: 0, delta: "a", partial: answer });
+		outer.push({ type: "done", reason: "stop", message: answer });
+		expect(answer.firstTokenMs).toBe(measured);
+	});
 });

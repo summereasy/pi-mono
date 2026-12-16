@@ -1,4 +1,5 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { type Component, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { AgentSession } from "../../../core/agent-session.ts";
 import { areExperimentalFeaturesEnabled } from "../../../core/experimental.ts";
@@ -30,6 +31,26 @@ export function formatTokens(count: number): string {
 	return `${Math.round(count / 1000000)}M`;
 }
 
+/**
+ * Decode speed of one reply in output tokens per second: tokens decoded over the window from the reply's first
+ * streamed token to its end. A reply without first-token timing falls back to its full duration, which includes the
+ * wait for that token.
+ */
+function decodeTokensPerSecond(message: AssistantMessage): number | undefined {
+	if (message.durationMs === undefined || message.stopReason === "error" || message.stopReason === "aborted") {
+		return undefined;
+	}
+	// `usage.output` includes reasoning tokens. A provider that streamed its thinking decoded those tokens inside
+	// the window; one that kept them hidden decoded them before the first visible token, so they are left out.
+	const streamedThinking = message.content.some(
+		(content) => content.type === "thinking" && !content.redacted && content.thinking.length > 0,
+	);
+	const tokens = streamedThinking ? message.usage.output : message.usage.output - (message.usage.reasoning ?? 0);
+	const decodeMs = message.durationMs - (message.firstTokenMs ?? 0);
+	if (tokens <= 0 || decodeMs <= 0) return undefined;
+	return (tokens / decodeMs) * 1000;
+}
+
 export function formatCwdForFooter(cwd: string, home: string | undefined): string {
 	if (!home) return cwd;
 
@@ -52,6 +73,8 @@ interface SessionStats {
 	limitsModel: unknown;
 	usageTotals: UsageTotals;
 	latestCacheHitRate: number | undefined;
+	/** Decode speed of the latest reply, in output tokens per second. */
+	lastTokensPerSecond: number | undefined;
 	contextUsage: ContextUsage | undefined;
 }
 
@@ -120,17 +143,19 @@ export class FooterComponent implements Component {
 		// Calculate cumulative usage from ALL session entries (not just post-compaction messages)
 		const usageTotals = createUsageTotals();
 		let latestCacheHitRate: number | undefined;
+		let lastTokensPerSecond: number | undefined;
 
 		for (const entry of sessionManager.getEntries()) {
 			if (entry.type === "usage") {
 				addUsageToTotals(usageTotals, entry.usage);
 			} else if (entry.type === "message" && entry.message.role === "assistant") {
-				addUsageToTotals(usageTotals, entry.message.usage);
+				const message = entry.message;
+				addUsageToTotals(usageTotals, message.usage);
 
-				const latestPromptTokens =
-					entry.message.usage.input + entry.message.usage.cacheRead + entry.message.usage.cacheWrite;
+				const latestPromptTokens = message.usage.input + message.usage.cacheRead + message.usage.cacheWrite;
 				latestCacheHitRate =
-					latestPromptTokens > 0 ? (entry.message.usage.cacheRead / latestPromptTokens) * 100 : undefined;
+					latestPromptTokens > 0 ? (message.usage.cacheRead / latestPromptTokens) * 100 : undefined;
+				lastTokensPerSecond = decodeTokensPerSecond(message);
 			} else if (entry.type === "message" && entry.message.role === "toolResult" && entry.message.usage) {
 				addUsageToTotals(usageTotals, entry.message.usage);
 			} else if ((entry.type === "branch_summary" || entry.type === "compaction") && entry.usage) {
@@ -149,6 +174,7 @@ export class FooterComponent implements Component {
 			limitsModel,
 			usageTotals,
 			latestCacheHitRate,
+			lastTokensPerSecond,
 			contextUsage,
 		};
 		return this.sessionStats;
@@ -156,7 +182,7 @@ export class FooterComponent implements Component {
 
 	render(width: number): string[] {
 		const state = this.session.state;
-		const { usageTotals, latestCacheHitRate, contextUsage } = this.getSessionStats();
+		const { usageTotals, latestCacheHitRate, lastTokensPerSecond, contextUsage } = this.getSessionStats();
 		const contextWindow = contextUsage?.contextWindow ?? state.model?.contextWindow ?? 0;
 		const contextPercentValue = contextUsage?.percent ?? 0;
 		const contextPercent = contextUsage?.percent !== null ? contextPercentValue.toFixed(1) : "?";
@@ -180,6 +206,10 @@ export class FooterComponent implements Component {
 		const statsParts = [];
 		if (usageTotals.input) statsParts.push(`↑${formatTokens(usageTotals.input)}`);
 		if (usageTotals.output) statsParts.push(`↓${formatTokens(usageTotals.output)}`);
+		if (lastTokensPerSecond !== undefined) {
+			const speed = lastTokensPerSecond >= 10 ? lastTokensPerSecond.toFixed(0) : lastTokensPerSecond.toFixed(1);
+			statsParts.push(`${speed}t/s`);
+		}
 		if (usageTotals.cacheRead) statsParts.push(`R${formatTokens(usageTotals.cacheRead)}`);
 		if (usageTotals.cacheWrite) statsParts.push(`W${formatTokens(usageTotals.cacheWrite)}`);
 		if ((usageTotals.cacheRead > 0 || usageTotals.cacheWrite > 0) && latestCacheHitRate !== undefined) {

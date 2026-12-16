@@ -2,11 +2,25 @@
 
 本文件记录 fork (`summereasy/pi-mono`) 相对于上游 (`earendil-works/pi`) 的独有改动，方便追踪同步与冲突评估。
 
-最后更新: 2026-12-08
+最后更新: 2026-12-16
 
 ---
 
 ## main 分支保留改动
+
+### Footer 显示 decode tok/s
+
+- **日期**: 2026-12-16
+- **变更**:
+  - `AssistantMessage` 新增可选字段 `firstTokenMs`，由 `AssistantMessageEventStream` 在首个非空 delta（`text_delta` / `thinking_delta` / `toolcall_delta`）到达时与 `durationMs` 同源计时，随消息持久化
+  - 交互模式 footer 在 `↓output` 后显示最近一条回复的 decode 速度 `output ÷ (durationMs − firstTokenMs)`；无 `firstTokenMs` 的历史消息退化为整段 `durationMs`；provider 未流式输出的 reasoning tokens 不计入；error / aborted 回复不显示
+- **文件**:
+  - `packages/ai/src/types.ts`
+  - `packages/ai/src/utils/event-stream.ts`
+  - `packages/ai/test/event-stream.test.ts`
+  - `packages/coding-agent/src/modes/interactive/components/footer.ts`
+  - `packages/coding-agent/test/footer-width.test.ts`
+- **同步风险**: 低（`AssistantMessage` 与 `event-stream.ts` 计时逻辑上游偶有改动，冲突时保留 `firstTokenMs` 相关代码；不改上游 CHANGELOG 与 docs）
 
 ### HTML 导出分享优化
 

@@ -645,6 +645,12 @@ export interface AssistantMessage {
 	 * for deferred results fetched later.
 	 */
 	durationMs?: number;
+	/**
+	 * Milliseconds from `timestamp` until the response's first non-empty delta, measured with a monotonic clock. Set
+	 * alongside `durationMs`; absent when the response streamed no token, for legacy messages, and for deferred results
+	 * fetched later.
+	 */
+	firstTokenMs?: number;
 }
 
 /** A tool call that another tool made while it ran, for example from a codemode script. */
