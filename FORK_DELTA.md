@@ -2,7 +2,7 @@
 
 本文件记录 fork (`summereasy/pi-mono`) 相对于上游 (`earendil-works/pi`) 的独有改动，方便追踪同步与冲突评估。
 
-最后更新: 2026-12-16
+最后更新: 2026-12-18
 
 ---
 
@@ -42,7 +42,7 @@
 
 - `scripts/sync-upstream.sh` — 拉取 `upstream/main`、合并、同步依赖并构建的辅助脚本
 - `.agents/skills/solve-merge-conflict/SKILL.md` — 辅助 agent 处理同步合并冲突的流程 skill
-- `AGENTS.md` — 补充已授权同步/合并时的构建与本地提交约定
+- `.pi/APPEND_SYSTEM.md` — 声明已授权同步/合并流程优先于 upstream `AGENTS.md` 的对应限制（不再改动 upstream 的 `AGENTS.md`）
 - `FORK_DELTA.md` — 本改动清单
 
 ---
@@ -63,3 +63,4 @@
 | 2026-05-28 | 合并 upstream v0.76.0；移除 fork 侧 CJK 词导航，改用 upstream `word-navigation.ts` |
 | 2026-06-09 | 合并 upstream v0.79.0；解决 `terminal.ts` 合并冲突 |
 | 2026-12-08 | 主动移除终端失焦光标隐藏改动（16 个文件还原回 `upstream/main`）；清理废弃分支 `feat/omlx-support` 与 `pr-1724`；fork 仅保留 HTML 导出分享优化 |
+| 2026-12-18 | 合并 upstream；将 fork 同步约定从 `AGENTS.md` 移到 `.pi/APPEND_SYSTEM.md`，`AGENTS.md` 恢复为 upstream 原样 |

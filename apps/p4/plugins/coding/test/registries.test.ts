@@ -14,7 +14,7 @@ import { composeActions, composeRows, composeSections } from "../registries.ts";
 const Stub = () => null;
 
 /** A section `id` at `order`. */
-const section = (id: string, order: number): CodingRailSection => ({ id, order, Section: Stub });
+const section = (id: string, order: number): CodingRailSection => ({ id, order, section: Stub });
 
 /** The table of `entries` by plugin, in that (plugin) order. */
 function table<T>(...entries: readonly (readonly [string, readonly T[]])[]) {
@@ -33,13 +33,13 @@ describe("the coding app's registries", () => {
 		const composed = composeSections(
 			table(
 				["acme-pins", [section("acme.pins.pinned", 20), section("acme.pins.late", 50)]],
-				["coding", [section("pi.coding.active", 10), section("pi.coding.places", 50)]],
+				["coding", [section("pi.coding.pinned-section", 10), section("pi.coding.places", 50)]],
 			),
 			context,
 		);
 		assert.deepEqual(
 			composed.map((one) => one.id),
-			["pi.coding.active", "acme.pins.pinned", "acme.pins.late", "pi.coding.places"],
+			["pi.coding.pinned-section", "acme.pins.pinned", "acme.pins.late", "pi.coding.places"],
 		);
 		assert.deepEqual(reported, []);
 	});
@@ -79,8 +79,8 @@ describe("the coding app's registries", () => {
 
 	it("keys row looks by kind, the first in plugin order winning, a second reported", () => {
 		const kind = ids.kind("acme.boards.board");
-		const first: CodingRailRow = { kind, Icon: Stub };
-		const second: CodingRailRow = { kind, Line: Stub };
+		const first: CodingRailRow = { kind, icon: Stub };
+		const second: CodingRailRow = { kind, line: Stub };
 		const { reported, context } = reporting();
 		const composed = composeRows(table(["acme-boards", [first]], ["other", [second]]), context);
 		assert.equal(composed.get(kind), first);

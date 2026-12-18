@@ -15,7 +15,7 @@ description: >-
 
 - **所有冲突先确认方案** — 先只读检查状态、两侧内容和 fork 定制, 报告冲突分类及建议, 等用户确认后再修改、stage 或安装依赖。类型 1 和 3 也必须确认; 用户已明确批准当前方案时不重复询问。
 - **类型 2 禁止先改代码** — 若冲突涉及 fork 自研功能与 upstream 新功能的语义交叉, 只输出分析报告和可选方案, **等用户决定**后再动代码。
-- **确认一次, 完成本地合并** — 用户确认冲突解决方案后, 即授权连续完成 resolve、依赖/生成步骤恢复、build、检查、相关测试和本地 merge commit。不再为 build 或 commit 单独询问, 不得停在仅 staged 且 `MERGE_HEAD` 仍存在的状态。若用户明确限定只分析或不提交, 遵守该限制。
+- **确认一次, 完成本地合并** — 用户确认冲突解决方案后, 即授权连续完成 resolve、依赖/生成步骤恢复、build、检查、相关测试和本地 merge commit（pi-mono fork 里 `.pi/APPEND_SYSTEM.md` 明确声明这优先于 upstream `AGENTS.md` 的对应限制）。不再为 build 或 commit 单独询问, 不得停在仅 staged 且 `MERGE_HEAD` 仍存在的状态。若用户明确限定只分析或不提交, 遵守该限制。
 - **验证失败继续修复** — 在已批准方案内修复依赖、生成数据、构建或测试问题, 重跑受影响的验证后继续提交。仅当出现新的功能语义取舍、需修改无关工作或超出授权范围时再询问; 无法继续时明确报告失败证据和未完成步骤。
 - **不自动 push** — push、force-push 和 history rewrite 仍需用户明确授权。
 - **不动 upstream 维护的文件来存规则** — 例如 pi-mono 的 `AGENTS.md` 由 upstream 团队维护, 不要往里加 fork 专用段落。
@@ -108,6 +108,7 @@ fork 自研功能与 upstream 新功能在同一区域有交叉, 或无法同时
 |----|------|
 | 同步脚本 | `./scripts/sync-upstream.sh` |
 | fork 独有追踪 | `FORK_DELTA.md` |
+| 指令优先级 | `.pi/APPEND_SYSTEM.md` 声明本 skill 的确认与流程优先于 upstream `AGENTS.md` 的提交/测试限制; 不要改 `AGENTS.md` |
 | 冲突后恢复 | `npm ci --ignore-scripts`, 然后完成同步脚本中被跳过的 build/生成步骤 |
 | 检查 | `npm run check` |
 | tui 测试 | 按仓库规范运行相关的具体 Node test 文件 |
