@@ -1,6 +1,7 @@
 // The rail's views (`rail-view.tsx`, `rail-sections.tsx`, `rail-row-view.tsx`, `rail-menu.tsx`) over its fixtures on
 // page stand-ins, with the things' real page facet (the rows' sheets) and the row token drawn by the test's own row
-// view, no Pi behind them: an open level refused says "Not available" and one failed its words, never nothing; an open
+// view, no Pi behind them: Inbox keeps focus while the root loads or fails; an open level refused says
+// "Not available" and one failed its words, never nothing; an open
 // place with nothing to show says so where its rows would start (with things on once its things are in and none),
 // one with rows and the root never; a fixed thing's menu starts with saying so (target §20); a plugin action answering
 // after its menu was dismissed closes no menu opened since; a menu Back closed lets go of the levels it held; the start
@@ -17,11 +18,13 @@ import { type PageStandIns, pageStandIns } from "@earendil-works/p4/v1/testing/p
 import { componentOf, navigate, type WholeHold } from "@earendil-works/p4/v1/web";
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { useState } from "react";
-import { type RailAction, RailRowView } from "../contract.web.ts";
+import { type CodingRailSection, type RailAction, RailRowView } from "../contract.web.ts";
 import { fixtureHref, RAIL, type RailFixture, railFixtures } from "../fixtures/rail.ts";
 import { messages } from "../messages.ts";
+import { InboxSection, RailInboxProvider } from "../rail-inbox.tsx";
 import { type LevelSource, type RailInputs, railMenusOf, railModelOf } from "../rail-model.ts";
 import { RailRowViewImpl } from "../rail-row-view.tsx";
+import { SearchSection } from "../rail-search.tsx";
 import { PlacesSection } from "../rail-sections.tsx";
 import { RailViewImpl } from "../rail-view.tsx";
 import { StartOpener } from "../start.tsx";
@@ -65,7 +68,7 @@ async function rail(
 function modelOf(fixture: RailFixture, over: Partial<RailInputs> = {}) {
 	const inputs: RailInputs = {
 		...fixture.inputs,
-		sections: [{ id: "pi.coding.places", order: 50, section: PlacesSection }],
+		sections: [{ slot: "body", part: "pi.coding.places", order: 50, component: PlacesSection }],
 		...over,
 	};
 	return railModelOf({ ...inputs, menus: railMenusOf(inputs) });
@@ -78,6 +81,35 @@ const NO_THINGS: WholeHold<ManagedRow> = { kind: "ready", rows: [] };
 const below = (workspace: string) => document.querySelector(`[data-coding-item="${workspace}"]`)?.textContent ?? "";
 
 describe("the rail's levels", () => {
+	it("keeps the focused Inbox beside Search as the root loads or fails", async () => {
+		page = await railPage(DESKTOP);
+		const sections: CodingRailSection[] = [
+			{ slot: "header", part: "pi.coding.search", order: 2, component: SearchSection },
+			{ slot: "header", part: "pi.coding.inbox", order: 4, component: InboxSection },
+			{ slot: "body", part: "pi.coding.places", order: 50, component: PlacesSection },
+		];
+		const fixture = railFixtures.freshPi();
+		const view = (source: LevelSource) => (
+			<RailInboxProvider value={{ open: () => {}, count: 0, narrow: false, close: undefined }}>
+				<RailViewImpl model={modelOf(fixture, { sections, source })} />
+			</RailInboxProvider>
+		);
+		page.render(view(railFixtures.loading().inputs.source));
+		const inbox = await page.screen.findByRole("button", { name: /^Inbox/ });
+		inbox.focus();
+		page.render(view(fixture.inputs.source));
+		await waitFor(() => assert.ok(document.querySelector(`[data-coding-row="${RAIL.loose}"]`) !== null));
+		assert.ok(document.querySelector("[data-coding-inbox-entry]") === inbox, "the same Inbox button");
+		assert.ok(document.activeElement === inbox, "Inbox keeps focus");
+		await page.user.keyboard("{Shift>}{Tab}{/Shift}");
+		assert.ok(document.activeElement?.matches("[data-coding-search-toggle]"), "Search precedes Inbox");
+		inbox.focus();
+		page.render(view({ ...fixture.inputs.source, useLevel: () => ({ kind: "failed", error: "Root failed" }) }));
+		await page.screen.findByText("Root failed");
+		assert.ok(document.activeElement === inbox, "a failure notice leaves Inbox focused");
+		assert.deepEqual(page.errors, []);
+	});
+
 	it("says Not available under a level refused, and a failed level's words", async () => {
 		page = await rail(railFixtures.denied());
 		await waitFor(() => assert.ok(below(RAIL.webshop).includes("Not available"), below(RAIL.webshop)));

@@ -49,7 +49,9 @@ from `/v1/harness`; `serveToolSwitches` from `/v1/server/harness`; `switchesPage
   its call.
 - **Shaping kinds** (what the agent is: coding tools' Durable tools, machines, model providers) give a part with
   `thingHarness(self, Kind, part)`, called with the things of the kind the agent holds. A kind may be both (coding
-  tools): one extension, the part's tools first.
+  tools): one extension, the part's tools first. A kind with no part of its own, held only through an interface's
+  part, may be registered by name with `lazyKindHarness(self, name, () => Kind)`: the kind is made when a thing of it
+  is first held (the providers' 44 built-in kinds, none of them made at a worker's start).
 - **Text that depends on things** (counts, names) is shaping: an acting kind tells every request only its namespace
   line (its `description`); its `instructions` reach the model on demand, through `api(kind)` and code mode's
   discovery, not in every request.
@@ -174,7 +176,7 @@ function edit() {
   | Parameter | Source |
   |---|---|
   | `workspace` (a make's place, `things`' place) | `pi__things__workspace__workspaces` (a row's `workspace`) |
-  | a thing's id (`document`, `defaults`, `codingTools`, `tally`) | `pi__things__workspace__things` (a row's `thing`) or a make's answer |
+  | a thing's id (`document`, `defaults`, `tally`; an agent tools kind's own tools: `thing`) | `pi__things__workspace__things` (a row's `thing`) or a make's answer |
   | `machine` (a project's) | a row's `thing` from `pi__things__workspace__things({ kind: "pi__environments__machine" })` |
   | `under` (`workspaces`) | a row's `workspace` |
   | `to` (`move`, `preview-move`) | `pi__things__workspace__workspaces` (a row's `workspace`) |
@@ -383,10 +385,13 @@ said to each other since the agent last heard, `OpenHarness.submit`'s `chat`; `s
 tells it how to read the `<mention>` blocks after an input's said text, and how to name a file, a person or a thing in
 its answers so the transcript draws its chip (target-api §18, "An answer's mentions"). The docs plugin's `identity`
 section (`plugins/docs/identity-section.ts`, also always installed) tells it what it is (Pi, the agent of Pi Roam, in
-its owner's Pi) and to read the docs before guessing about Pi Roam; its text is fixed, about 110 tokens. A key is unique in the part and
-`instructions` is reserved; a tagged section's key matches `^[a-z][a-z0-9_-]*$` (it is the tag), an untagged one's
-(`tag: false`) is any non-empty text (the AGENTS.md files' sections are keyed by the file's path). The machine part's
-section reads the request's environment:
+its owner's Pi) and to read the docs before guessing about Pi Roam, about 110 tokens; while the agents hold Work on
+This device (the holding's This device, as published) also where Pi Roam's code is on this machine (`PI_ROAM_CODE`, the
+same folders in the server and the worker), about 140 to 200 tokens more, most of them the paths. Its text changes only
+with the docs tools' switch and that Work, so it is one system entry for the conversation, read from the provider's
+cache after. A key is unique in the part and `instructions` is reserved; a tagged section's key matches
+`^[a-z][a-z0-9_-]*$` (it is the tag), an untagged one's (`tag: false`) is any non-empty text (the AGENTS.md files'
+sections are keyed by the file's path). The machine part's section reads the request's environment:
 
 ```ts
 // environments/worker.ts (whereSection)
@@ -547,7 +552,8 @@ heading of its level; `part` the n-th of `parts` pieces of at most 30,000 charac
 (a script's answer is cut past 40,000 characters, so return a part or what you searched out, not a whole doc);
 `outline: true` the headings with their keys and sizes, by `page`. `pi:target-api`, `pi:things` and `pi:sessions` are
 read by section only, their title's key answering only their introduction. Paths of the files come only to a session
-whose agents hold Work on This device.
+whose agents hold Work on This device, and so does the list's `root`: where Pi Roam's code is (`{ root, plugins, api,
+web, chord, chordDocs, durable, ai }`, each a full path).
 
 ```ts
 const outline = await tools.pi__docs__tools__read({ doc: "pi:recipes", outline: true });
@@ -633,7 +639,7 @@ const document = await chord((ctx) => makeAsAgents(here, workspace, DocumentKind
 
 A make that changes the agent's own tools (coding tools on the session's path) reads everything it needs before the
 write (a failure there fails the call with nothing written) and waits on `given` after it. Its answer is
-`{ codingTools, applies }`: `elsewhere` off the session's path at once; on it, `in-effect` (the give has it last),
+`{ thing, applies }`: `elsewhere` off the session's path at once; on it, `in-effect` (the give has it last),
 `overridden` (a nearer one comes after it) or `not-yet` (no give within the bound, a withdrawal). The one case
 without an answer: a Stop while it waits ends the call with the thing made. The make is not retried: a second make
 there is refused ("one lives there already").
@@ -642,14 +648,16 @@ there is refused ("one lives there already").
 
 A subagent's tools allowlist (`SessionSettings.conversations[key].tools`, the main agent's choice on A) becomes the
 conversation's Durable tools filter (`tool-allowlist.ts`), made from the tools installed now and again when they change
-(code mode with its section only when the allowlist names `codemode` or a code-mode namespace; a namespace's tools
-only by its name, whole: an exact name selects only a tool the model calls, never a namespace's member);
+(a namespace's tools only by its name, whole: an exact name selects only a tool the model calls, never a namespace's
+member; the subagent tools a subagent may call, `pi__subagents__tools__send`, `__answer` and `__list`, always, with
+code mode and its section, so every subagent can message the main agent and its siblings; else code mode only when the allowlist names `codemode` or a
+code-mode namespace);
 a one-shot subagent's reply schema (`reply`) becomes a direct `reply` tool in an extension only its conversation selects
 (`reply.ts`: the harness's base selection leaves every reply extension out), installed once and uninstalled when the
 subagent is archived; its `afterTools` hook ends the run after a round in which a `reply` call passed (the
 always-installed `pi.harness.replies` extension's task). A subagent's model cleared (`model: null`) takes its owner
 conversation's agent's model again. Settings that ended before any were known (`known: false`) want nothing anywhere.
-The subagents plugin (`plugins/subagents/`) owns the rest: the `subagent` tool, its anchor and carrier tasks, the
+The subagents plugin (`plugins/subagents/`) owns the rest: the subagent tools (behind code mode), their anchor and carrier tasks, the
 archive follower ([target-api.md](target-api.md) §9, "Subagents").
 
 ## Rules

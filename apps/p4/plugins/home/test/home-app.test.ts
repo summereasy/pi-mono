@@ -4,14 +4,14 @@
 // its entrance brings in waiting), landing on the hero by itself or at once on a key, also with reduced motion, once per
 // person and device; then the owner's first run (`first-run.tsx`), the choice open at once: the hero and the two apps,
 // Coding asking with the floor of Global's things and the provider choice beside it (no × to fold it: on a phone the
-// sheet's × lowers it and the asking app raises it), the restore offer under it opening the restore's act, whose Back
-// returns to the choice (no provider's models read meanwhile; no Radius card without the Radius plugin; All model
-// providers opens the add dialog over the model provider kinds at Pi; a provider with several ways to sign in grows its
-// card to hold them, Escape, its press or another's opening folding them, a running sign-in left alone; one with a
-// single way starts it); a provider coming in lands in the slot, the act becomes Session defaults and the app lights;
-// Continue opens it, and Back is the returning
-// Home (`returning-home.tsx`): the provider listed with Disconnect, which asks first. No intro and the returning Home at
-// once once a provider is in Pi, or without the providers plugin; a member gets the returning Home without Sign in.
+// sheet's × lowers it and the asking app raises it), no restore offer (no provider's models read meanwhile; no Radius
+// card without the Radius plugin; All model providers opens the add dialog over the model provider kinds at Pi; a
+// provider with several ways to sign in grows its card to hold them, Escape, its press or another's opening folding
+// them, a running sign-in left alone; one with a single way starts it); a provider coming in lands in the slot, the
+// act becomes Session defaults and the app lights; Continue opens it, and Back is the returning Home: Models on demand
+// on a phone (dismissed by tap, swipe or Back), the provider listed without Disconnect. No intro once a
+// provider is in Pi or without the providers plugin; a member gets the returning Home without Add provider. Back during
+// Continue keeps the first run visible.
 // Desktop and phone. Skipped without `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ import { BACKGROUND_CONTEXT as context, type P4Principal, PI_WORKSPACE, type Wor
 import {
 	BROWSER_SKIP,
 	DESKTOP,
+	ids,
 	owner as machineOwner,
 	type OpenedPage,
 	openPage,
@@ -30,7 +31,7 @@ import {
 	thingsStore,
 	type Viewport,
 } from "@earendil-works/p4/v1/testing";
-import { recordFrames, sentHolds } from "../../../test/page-tools.ts";
+import { historyMoves, recordFrames, recordHistory, sentHolds } from "../../../test/page-tools.ts";
 import { starterOpensWith } from "../../../test/starter-coding.ts";
 import { BY } from "../../../test/things/kind-server.ts";
 
@@ -124,6 +125,9 @@ function boxes(selectors: readonly string[]): string {
 /** A page expression: whether home's stage has no arrival running (a loop or a hover's transition aside). */
 const STILL = `[...document.querySelectorAll("[data-stage]")].every((part) => part.getAnimations({ subtree: true }).every((animation) => animation instanceof CSSTransition || !Number.isFinite(Number(animation.effect.getComputedTiming().endTime))))`;
 
+/** A page expression: when the last arrival running in Home ends, in ms from now (a loop or a transition aside). */
+const LAST_ARRIVAL = `Math.max(0, ...document.querySelector("[data-home-app]").getAnimations({ subtree: true }).filter((animation) => !(animation instanceof CSSTransition) && Number.isFinite(Number(animation.effect.getComputedTiming().endTime))).map((animation) => Number(animation.effect.getComputedTiming().endTime) - Number(animation.currentTime ?? 0)))`;
+
 /** Presses the button whose text is `text`, as a page script. */
 function press(text: string): string {
 	return `[...document.querySelectorAll("button")].find((button) => button.textContent === ${JSON.stringify(text)}).click()`;
@@ -139,7 +143,173 @@ async function openHome(page: OpenedPage): Promise<void> {
 	await browser.wait(`!${present("[data-home-intro]")}`);
 }
 
+// Safari leaves :hover on the row replacing a button under the finger (Back to Models → Add provider).
+// Move a pointer without pressing on both viewports. Only a hover-capable device should paint a highlight.
+async function checkRowHover({ browser }: OpenedPage, selector: string, viewport: Viewport): Promise<void> {
+	await browser.settled(selector);
+	const row = `document.querySelector(${JSON.stringify(selector)})`;
+	const fill = `getComputedStyle(${row}).backgroundColor`;
+	const resting = await browser.evaluate<string>(fill);
+	const target = await browser.box(selector);
+	await browser.call("Input.dispatchMouseEvent", {
+		type: "mouseMoved",
+		x: target.x + target.width / 2,
+		y: target.y + target.height / 2,
+	});
+	await browser.wait(`${row}.matches(':hover')`);
+	await browser.settled(selector);
+	assert.equal((await browser.evaluate<string>(fill)) !== resting, !viewport.phone, `hover fill on ${selector}`);
+}
+
 describe("the home app", { skip: BROWSER_SKIP }, () => {
+	it("keeps the tiles accessible until Models opens, then dismisses by outside tap, swipe or Back on a phone", async () => {
+		const { page, pi } = await freshPi(PHONE, "owner");
+		try {
+			const { browser } = page;
+			const trigger = "[data-home-models]";
+			const drawer = '[data-act-sheet][data-act="models"]';
+			const name = "Local OpenAI-compatible provider (work)";
+			// SAFETY: freshPi signs in as a person.
+			await testModelProvider(page.server, { workspace: pi, by: page.as as Person, name }, context);
+			await recordHistory(page);
+			await page.open("/");
+			await browser.wait(seen("[data-home-welcome]"));
+			assert.equal(await browser.evaluate(present("[data-act-sheet]")), false, "no drawer on arrival");
+			await browser.settled(tile("coding"));
+			await browser.settled(trigger);
+			const start = (await browser.history()).index;
+			const before = (await historyMoves(page)).length;
+			const open = async () => {
+				await browser.click(trigger);
+				await browser.settled(drawer);
+				await browser.wait(seen("[data-act-backdrop]"));
+				assert.equal(
+					await browser.evaluate(`(() => {
+						const dialog = document.querySelector('[data-act-sheet][role="dialog"]');
+						return document.getElementById(dialog.getAttribute("aria-labelledby"))?.textContent;
+					})()`),
+					"Models",
+				);
+			};
+			const closed = async () => {
+				await browser.wait(`!${present("[data-act-sheet]")} && !history.state.p4sheet`);
+				await browser.settled(trigger);
+				assert.equal((await browser.history()).index, start);
+			};
+			await open();
+			await browser.wait(seen("[data-home-provider]"));
+			assert.equal(await browser.evaluate(present("[data-home-provider] button")), false, "no Disconnect");
+			// A real tap where the Coding tile sits must dismiss, not open Coding.
+			const box = await browser.box(tile("coding"));
+			const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+			assert.ok(point.y < (await browser.box(drawer)).y, "Coding is behind the backdrop");
+			await browser.call("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+			await browser.call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+			await closed();
+
+			await open();
+			const panel = await browser.box(drawer);
+			const middle = panel.x + panel.width / 2;
+			await browser.swipe(middle, panel.y + 12, middle, PHONE.height - 8);
+			await closed();
+
+			await open();
+			await browser.click("[data-home-defaults-row]");
+			await browser.wait(seen("[data-home-defaults]"));
+			await browser.evaluate(press("Back to Models"));
+			await browser.click("[data-home-defaults-row]");
+			await browser.wait(seen("[data-home-defaults]"));
+			await browser.back();
+			await closed();
+			assert.deepEqual((await historyMoves(page)).slice(before), [
+				"pushState",
+				"traverseTo",
+				"pushState",
+				"traverseTo",
+				"pushState",
+			]);
+
+			await open();
+			await browser.escape();
+			await closed();
+			await browser.wait("document.activeElement?.hasAttribute('data-home-models')");
+			await open();
+			// At the desktop breakpoint both columns must shrink, not squeeze the name to a letter per line.
+			await browser.size({ ...DESKTOP, width: 768 });
+			await browser.settled('[data-act-panel][data-act="models"]');
+			assert.ok(
+				await browser.evaluate(`(() => {
+					const row = document.querySelector("[data-home-provider]");
+					const value = document.querySelector("[data-home-defaults-row] [id]");
+					return row.offsetHeight < 144 && value.clientWidth >= value.scrollWidth;
+				})()`),
+				"the provider and session defaults fit in the narrow desktop panel",
+			);
+			await browser.wait("!history.state.p4sheet");
+			await browser.size(PHONE);
+			await closed();
+			assert.deepEqual(browser.errors, []);
+			assert.deepEqual(page.server.errors, []);
+		} finally {
+			await page.close(context);
+		}
+	});
+
+	it("Back during the first run's Continue cancels the departure and leaves Home usable on a phone", async () => {
+		const { page, pi } = await freshPi(PHONE, "owner");
+		try {
+			const { browser } = page;
+			await browser.call("Emulation.setEmulatedMedia", {
+				features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+			});
+			await recordHistory(page);
+			await openHome(page);
+			await browser.wait(seen("[data-home-providers]"));
+			assert.ok(page.as?.kind === "person");
+			await testModelProvider(page.server, { workspace: pi, by: page.as }, context);
+			const defaults = '[data-act-sheet][data-act="defaults"]';
+			await browser.settled(defaults);
+			const start = (await browser.history()).index;
+			const before = (await historyMoves(page)).length;
+			const back = async () => {
+				await browser.back();
+				await browser.wait(`!${present("[data-act-sheet]")} && !history.state.p4sheet`);
+				assert.equal((await browser.history()).index, start - 1);
+			};
+
+			const actions = "[data-home-defaults] ~ div > button";
+			// Hold the page growing out of the tile from its first frame, even on a slow machine.
+			await browser.evaluate(`(() => {
+				const observer = new MutationObserver(() => {
+					const growth = document.getAnimations().find(a => a.effect.getKeyframes()[0]?.clipPath);
+					if (!growth) return;
+					observer.disconnect();
+					growth.pause();
+					window.growth = growth;
+				});
+				observer.observe(document.body, { childList: true });
+			})()`);
+			await browser.click(`${actions}:first-child`);
+			await browser.wait('window.growth?.playState === "paused"');
+			await browser.wait('getComputedStyle(document.querySelector("[data-home-app]")).opacity === "0"');
+			await back();
+			// Let an uncancelled animation finish so a late navigation can't pass the history check.
+			await browser.evaluate('if (window.growth.playState === "paused") window.growth.finish()');
+			assert.deepEqual((await historyMoves(page)).slice(before), []);
+			assert.equal(await browser.evaluate("window.growth.effect.target.isConnected"), false);
+			assert.equal(await browser.evaluate(seen(tile("coding"))), true);
+			await browser.click("[data-home-open-defaults]");
+			await browser.settled(defaults);
+			await browser.click(`${actions}:first-child`);
+			await browser.wait('location.search === "?app=pi.coding.app"');
+			assert.deepEqual((await historyMoves(page)).slice(before), ["pushState", "replaceState"]);
+			assert.deepEqual(browser.errors, []);
+			assert.deepEqual(page.server.errors, []);
+		} finally {
+			await page.close(context);
+		}
+	});
+
 	for (const viewport of [DESKTOP, PHONE]) {
 		const form = viewport.phone ? "phone" : "desktop";
 
@@ -152,9 +322,12 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 				// Home is drawn under the intro, inert, its apps waiting for the entrance.
 				await browser.wait(present(tile("coding")));
 				assert.equal(await browser.evaluate(present(`[data-home-view="play"][inert]`)), true, "home inert");
+				assert.equal(await browser.evaluate(present("[data-act-sheet]")), false, "no drawer over the intro");
 				assert.equal(await browser.evaluate(seen(tile("coding"))), false, "home waits");
 				await browser.evaluate(`dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`);
 				await browser.wait(`!${present("[data-home-intro]")} && ${shown(tile("coding"))}`);
+				// Cut short, the entrance is brisk: every arrival in Home ends within a second, not beat by beat.
+				assert.ok((await browser.evaluate<number>(LAST_ARRIVAL)) < 1000, "the parts come in together after a skip");
 				// The whole lockup at once: the hero's symbol and its four letters.
 				assert.equal(await browser.evaluate(seen(HERO_SYMBOL)), true, "the hero's symbol");
 				assert.equal(await browser.evaluate(seen(LAST_LETTER)), true, "the hero's M");
@@ -196,6 +369,19 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 					await browser.wait(`!${present("[data-home-intro]")}`);
 					// The hero whole (with reduced motion its wordmark's fade may still run), then the entrance.
 					assert.equal(await browser.evaluate(seen(HERO_SYMBOL)), true, "the hero's symbol");
+					// A key while the parts come in one after another brings them in at once.
+					if (motion === "no-preference") {
+						// The apps rise more than two seconds after the intro: a frame for the entrance's listener first.
+						await browser.evaluate("new Promise((done) => setTimeout(done, 100))");
+						await browser.evaluate(`dispatchEvent(new KeyboardEvent("keydown", { key: "a" }))`);
+						assert.equal(
+							await browser.evaluate(
+								`getComputedStyle(document.querySelector(${JSON.stringify(tile("coding"))})).opacity`,
+							),
+							"1",
+							"a key hurries the entrance",
+						);
+					}
 					await browser.wait(seen(LAST_LETTER));
 					await browser.wait(seen(tile("tile")));
 					await browser.reload();
@@ -222,11 +408,12 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 			}
 		});
 
-		it(`opens with Coding asking for a model provider beside the floor, offers the restore, lands one, opens the app; the returning Home lists it with Disconnect (${form})`, async () => {
+		it(`opens with Coding asking for a model provider beside the floor, lands one, opens the app; the returning Home lists it without Disconnect (${form})`, async () => {
 			const { page, pi } = await freshPi(viewport, "owner");
 			try {
 				const { browser } = page;
 				await recordFrames(page);
+				await recordHistory(page);
 				await openHome(page);
 				// The choice is open at once: the floor, Coding's line into the slot and the provider choice.
 				const choice = `${present("[data-stage] [data-floor]")} && ${present(`[data-act="choose"] [data-provider="radius"]`)}`;
@@ -244,8 +431,8 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 					0,
 					"no empty squares",
 				);
-				assert.equal(await browser.evaluate(present(`${tile("tile")}[data-state="aside"]`)), true);
-				await browser.wait(present("[data-restore-offer] button"));
+				// Show me around needs no provider: lit from the start, no line into the slot.
+				assert.equal(await browser.evaluate(present(`${tile("tile")}[data-state="lit"]`)), true);
 				await browser.wait(`document.querySelector('[data-act="choose"]')?.getAnimations().length === 0`);
 				await browser.screenshot(join(SHOTS, `home-choose-${form}.png`));
 				if (viewport.phone) {
@@ -262,16 +449,8 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 					await browser.escape();
 					assert.equal(await browser.evaluate(choice), true, "the choice stays");
 				}
-				// The restore offer (on a phone at the sheet's foot) opens the restore in the act; Back returns to the choice.
-				// Pressed in the page: the offer may still rise into place, where a press at its place would miss. On a phone it
-				// moved into the raised sheet, drawn anew once the backup plugin answered again.
-				await browser.wait(present("[data-restore-offer] button"));
-				await browser.evaluate(`document.querySelector("[data-restore-offer] button").click()`);
-				await browser.wait(
-					`${present(`[data-act="restore"]`)} && ${present(`[data-home-app][data-phase="restore"]`)}`,
-				);
-				await browser.evaluate(press("Back"));
-				await browser.wait(`!${present(`[data-act="restore"]`)} && ${choice}`);
+				// The first run offers no restore.
+				assert.equal(await browser.evaluate(present("[data-restore-offer]")), false, "no restore offer");
 				// No provider's models are read while none is in Pi.
 				const catalogs = (await sentHolds(page)).filter(
 					({ contract }) => contract === "pi.providers.model-provider-models",
@@ -286,7 +465,14 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 					`${present(`[data-act="defaults"]`)} && ${present(`${tile("coding")}[data-state="lit"]`)}`,
 				);
 				await browser.wait(present("[data-home-defaults]"));
+				if (viewport.phone) await browser.settled("[data-act-sheet]");
 				await browser.screenshot(join(SHOTS, `home-connected-${form}.png`));
+				if (viewport.phone) {
+					await browser.back();
+					await browser.wait(`!${present("[data-act-sheet]")}`);
+					await browser.click("[data-home-open-defaults]");
+					await browser.wait(seen("[data-home-defaults]"));
+				}
 				// No going back from here: the landed provider's square opens nothing.
 				assert.equal(await browser.evaluate(present(`[data-floor] [data-provider-square][role="button"]`)), false);
 				// What the first run and the returning Home share sits at the same place and size in both: the tiles, and on
@@ -295,26 +481,47 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 				await browser.wait(STILL);
 				const connected = await browser.evaluate<string>(boxes(shared));
 				// Continue opens the app that asked; Back is home, now the returning Home.
+				const before = (await historyMoves(page)).length;
 				await browser.evaluate(press("Continue"));
 				await browser.wait(`location.search === "?app=pi.coding.app"`);
+				assert.deepEqual((await historyMoves(page)).slice(before), [viewport.phone ? "replaceState" : "pushState"]);
 				await browser.back();
-				await browser.wait(present("[data-home-back] [data-home-provider]"));
+				await browser.wait(seen("[data-home-back]"));
+				// Wait for the page's fade and the drawer's entrance before each picture.
+				const arrived = `document.getAnimations().every((animation) => !Number.isFinite(Number(animation.effect.getComputedTiming().endTime)))`;
+				if (viewport.phone) {
+					await browser.settled("[data-home-models]");
+					await browser.wait(arrived);
+					await browser.screenshot(join(SHOTS, "home-tiles-phone.png"));
+					await browser.click("[data-home-models]");
+				}
+				await browser.wait(seen("[data-home-provider]"));
+				if (viewport.phone) await browser.settled("[data-act-sheet]");
 				await browser.wait(STILL);
 				assert.equal(await browser.evaluate<string>(boxes(shared)), connected, "nothing shared moves");
-				// The page's own arrival (the app fading in) over before the picture.
+				await browser.wait(arrived);
+				// Counts and the whole model summary belong under their labels, even on a wide panel.
 				await browser.wait(
-					`document.getAnimations().every((animation) => !Number.isFinite(Number(animation.effect.getComputedTiming().endTime)))`,
+					'document.querySelector("[data-home-defaults-row] [id]")?.textContent.includes("medium")',
 				);
+				assert.ok(
+					await browser.evaluate(`(() => {
+						const provider = document.querySelector("[data-home-provider]");
+						const count = [...provider.querySelectorAll("span")].find(el => el.textContent === "2 models");
+						const defaults = document.querySelector("[data-home-defaults-row]");
+						const summary = document.getElementById(defaults.getAttribute("aria-describedby"));
+						return [count, summary].every(detail => detail.offsetTop > detail.parentElement.offsetTop &&
+							detail.clientWidth >= detail.scrollWidth && detail.clientHeight >= detail.scrollHeight) &&
+							summary.textContent === "faux-1 · medium" && provider.querySelector("button") === null;
+					})()`),
+					"the provider details fit under their labels, and no Disconnect",
+				);
+				assert.equal(await browser.text("[data-home-add-provider]"), "Add provider");
 				await browser.screenshot(join(SHOTS, `home-back-${form}.png`));
 				// Show me around is the tile beside Coding (the onboarding's, the owner's), lit; no chip under the welcome.
 				await browser.wait(present(`[data-home-back] ${tile("tile")}[data-state="lit"]`));
 				assert.equal(await browser.evaluate(present("[data-home-welcome] [data-onboarding-show-around]")), false);
-				// Sign in, to add more.
-				await browser.wait(present("[data-home-sign-in]"));
-				await browser.evaluate(press("Disconnect"));
-				await browser.wait(present("[data-things-confirm-go]"));
-				await browser.click("[data-things-confirm-go]");
-				await browser.wait(`!${present("[data-home-provider]")}`);
+				await checkRowHover(page, "[data-home-add-provider]", viewport);
 				assert.deepEqual(browser.errors, []);
 				assert.deepEqual(page.server.errors, []);
 			} finally {
@@ -329,15 +536,72 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 				const { browser } = page;
 				await openHome(page);
 				await browser.wait(present("[data-home-providers]"));
-				await browser.evaluate(
-					`[...document.querySelectorAll("[data-home-providers] button")].find((button) => button.textContent.includes("All model providers")).click()`,
-				);
+				if (viewport.phone) await browser.settled("[data-act-sheet]");
+				else await browser.wait(STILL);
+				const all = "[data-home-providers] > ul > li:last-child > button";
+				await checkRowHover(page, all, viewport);
+				await browser.click(all);
 				const dialog = `[data-things-add-thing="${pi}"][data-things-held]`;
 				await browser.wait(present(`${dialog} [data-things-make="pi.test-model-provider.faux"]`));
+				await browser.settled("[data-sheet-frame]");
+				await checkRowHover(page, `${dialog} [data-things-make]`, viewport);
+				if (viewport.phone) {
+					// Safari shows through the keyboard toolbar: the frame must cover the parent even as its body shrinks.
+					await browser.evaluate(`document.querySelector("[data-sheet-frame] input").focus();
+						Object.defineProperty(visualViewport, "height", { value: innerHeight - 300, configurable: true });
+						visualViewport.dispatchEvent(new Event("resize"))`);
+					await browser.wait(
+						`document.querySelector("[data-sheet-frame]").lastElementChild.getBoundingClientRect().bottom === visualViewport.height`,
+					);
+					assert.equal(
+						await browser.evaluate(
+							`document.querySelector("[data-sheet-frame]").getBoundingClientRect().bottom === innerHeight`,
+						),
+						true,
+						"the full-screen drawer still covers the provider drawer",
+					);
+				}
 				assert.equal(
 					await browser.evaluate(present(`${dialog} [data-things-make="pi.markdown-documents.document"]`)),
 					false,
 				);
+				if (viewport.phone)
+					await browser.evaluate(
+						'delete visualViewport.height; visualViewport.dispatchEvent(new Event("resize"))',
+					);
+				// Anthropic also has a press behind the dialog. Only the dialog may take this key and name.
+				await browser.click(`${dialog} [data-things-make="pi.providers.anthropic"]`);
+				await browser.settled('[data-providers-method-item="api_key"]');
+				await browser.click('[data-providers-method-item="api_key"]');
+				// Its press starts it: the key's field, focused as it comes, before the name is renamed.
+				const field = `${dialog} [data-providers-prompt="secret"]`;
+				await browser.settled(field);
+				await browser.click("[data-things-make-name-open]");
+				await browser.wait('document.activeElement?.hasAttribute("data-things-make-name")');
+				await browser.evaluate("document.activeElement.select()");
+				await browser.call("Input.insertText", { text: " " });
+				await browser.enter();
+				await browser.settled(field);
+				assert.equal(await browser.evaluate(present("[data-home-providers] li [data-providers-prompt]")), false);
+				await browser.type(field, "sk-fixture");
+				await browser.enter();
+				await browser.wait(present(`${dialog} [data-providers-done]`));
+				await browser.wait(present("[data-things-make-go]:disabled"));
+				const names = () =>
+					page.server.host.root(async (ctx) => {
+						const store = await thingsStore(page.server.host, ctx);
+						assert.ok(page.as?.kind === "person");
+						return (await store.madeBy(page.as, ids.kind("pi.providers.anthropic"), ctx)).map((row) => row.name);
+					}, context);
+				assert.deepEqual(await names(), []);
+				await browser.click("[data-things-make-name-open]");
+				await browser.wait('document.activeElement?.hasAttribute("data-things-make-name")');
+				await browser.call("Input.insertText", { text: "My Claude" });
+				await browser.enter();
+				await browser.settled("[data-things-make-go]:enabled");
+				await browser.click("[data-things-make-go]");
+				await browser.wait(present("[data-home-defaults]"));
+				assert.deepEqual(await names(), ["My Claude"]);
 				assert.deepEqual(browser.errors, []);
 				assert.deepEqual(page.server.errors, []);
 			} finally {
@@ -350,8 +614,6 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 			try {
 				const { browser } = page;
 				await openHome(page);
-				await browser.wait(shown(tile("coding")));
-				await browser.click(tile("coding"));
 				await browser.wait(present("[data-home-providers]"));
 				// OpenRouter signs in in the browser or with a key: pressed, its card grows to hold them, the first focused.
 				const press = `[data-provider="openrouter"] > button[aria-expanded]`;
@@ -370,6 +632,7 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 					["oauth", "api_key"],
 				);
 				await browser.wait(`document.activeElement?.dataset.providersMethodStart === "oauth"`);
+				if (viewport.phone) await browser.settled("[data-act-sheet]");
 				await browser.screenshot(join(SHOTS, `home-provider-methods-${form}.png`));
 				// Escape folds the ways (inert once folded), not the act; the card's press has the focus again.
 				await browser.escape();
@@ -408,6 +671,25 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 					`${present(`[data-provider="openrouter"][data-state="waiting"]`)} && ${present(`[data-providers-prompt="secret"]`)}`,
 				);
 				assert.equal(await browser.evaluate(present(`[data-provider="openrouter"] output`)), false);
+				if (viewport.phone) {
+					// A software keyboard can shrink just the visual viewport, covering the whole collapsed drawer.
+					await browser.size({ ...PHONE, width: 320, height: 568 });
+					await browser.click('[aria-label="Show fewer model providers"]');
+					await browser.evaluate(`document.querySelector('[data-providers-prompt="secret"]').focus();
+						document.documentElement.style.setProperty("--safe-area-inset-top", "59px");
+						Object.defineProperty(visualViewport, "height", { value: innerHeight - 300, configurable: true });
+						visualViewport.dispatchEvent(new Event("resize"))`);
+					await browser.wait(`(() => {
+						const field = document.querySelector('[data-providers-prompt="secret"]');
+						const box = field.getBoundingClientRect();
+						return field === document.activeElement && box.bottom <= visualViewport.height &&
+							field === document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+					})()`);
+					assert.ok((await browser.box("[data-act-sheet]")).y >= 59, "the header clears the top inset");
+					await browser.evaluate(`document.documentElement.style.removeProperty("--safe-area-inset-top");
+						delete visualViewport.height;
+						visualViewport.dispatchEvent(new Event("resize"))`);
+				}
 				// Opening another's ways leaves a running sign-in alone.
 				await browser.evaluate(pressAnthropic);
 				await browser.wait(present(anthropic));
@@ -424,34 +706,28 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 			}
 		});
 
-		it(`asks for a provider from Show me around, then opens the tour from Session defaults' Continue (${form})`, async () => {
-			const { page, pi } = await freshPi(viewport, "owner");
+		it(`opens the tour from Show me around at once, before a provider is in (${form})`, async () => {
+			const { page } = await freshPi(viewport, "owner");
 			try {
 				const { browser } = page;
 				await openHome(page);
-				// Pressed in the page: an app aside stands back (its opacity), which a settled press waits out forever.
 				await browser.wait(shown(tile("tile")));
 				assert.equal(
 					await browser.evaluate(`document.querySelector(${JSON.stringify(tile("tile"))}).textContent`),
 					"Show me around",
 				);
-				await browser.evaluate(`document.querySelector(${JSON.stringify(tile("tile"))}).click()`);
+				if (viewport.phone) {
+					await browser.settled("[data-act-sheet]");
+					await browser.click("[data-act-sheet] [data-sheet-close]");
+					await browser.wait(`!${present("[data-act-sheet]")}`);
+				}
+				assert.equal(await browser.evaluate(present(`${tile("tile")}[data-state="lit"]`)), true);
+				await browser.settled(tile("tile"));
+				await browser.click(tile("tile"));
+				// The tour's coding track (at its first step's piece), drawn by the onboarding app.
 				await browser.wait(
-					`${present(`${tile("tile")}[data-state="asking"]`)} && ${present("[data-home-providers]")}`,
+					`location.pathname.startsWith("/-/coding") && location.search === "?app=pi.onboarding.app" && ${present("[data-tour-frame]")}`,
 				);
-				assert.equal(await browser.evaluate("location.pathname"), "/", "it asks for a provider first");
-				// SAFETY: the page signed in as a person (`freshPi`).
-				await testModelProvider(page.server, { workspace: pi, by: page.as as Person }, context);
-				await browser.wait(present(`[data-act="defaults"]`));
-				// Session defaults' way out is Coding (the tile asked); Continue opens the tour.
-				assert.equal(
-					await browser.evaluate(
-						`[...document.querySelectorAll("[data-act='defaults'] button")].some((button) => button.textContent === "Open Coding instead")`,
-					),
-					true,
-				);
-				await browser.evaluate(press("Continue"));
-				await browser.wait(`location.search === "?app=pi.onboarding.app"`);
 				assert.deepEqual(browser.errors, []);
 				assert.deepEqual(page.server.errors, []);
 			} finally {
@@ -480,13 +756,16 @@ describe("the home app", { skip: BROWSER_SKIP }, () => {
 				const { browser } = page;
 				await page.open("/");
 				await browser.wait(present(`[data-home-back] ${tile("coding")}`));
-				assert.equal(await browser.evaluate(present("[data-home-sign-in]")), false);
+				if (viewport.phone) await browser.click("[data-home-models]");
+				await browser.wait(seen("[data-home-defaults-row]"));
+				assert.equal(await browser.evaluate(present("[data-home-add-provider]")), false);
 				assert.equal(await browser.evaluate(present(tile("tile"))), false, "Show me around is the owner's");
 				assert.equal(
 					await browser.evaluate(present("[data-onboarding-show-around]")),
 					false,
 					"no tour but the owner's",
 				);
+				if (viewport.phone) await browser.settled("[data-act-sheet]");
 				await browser.screenshot(join(SHOTS, `home-member-${form}.png`));
 				assert.deepEqual(browser.errors, []);
 				assert.deepEqual(page.server.errors, []);

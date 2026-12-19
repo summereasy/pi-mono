@@ -4,14 +4,14 @@
 // offers it (`RadiusMark`); another plugin's kind its own icon (as its plugin registered it: no plugin draws another's
 // brand, Radius's symbol is the Radius plugin's); else the first letter of the provider's name in the same box. Sized
 // by `size`, else by the place's `--provider-mark-size`. Each built-in kind's icon (`providerIcon`, web.tsx) is its mark
-// at the icon size, so the add sheet, the make sheet, the provider's page and Global's lists show it; a type with no
-// logo (and `radius` while the Radius plugin is off) keeps the model providers' brain icon there.
+// at the icon size, so the add sheet, the make sheet, the provider's page and Global's lists show it; every built-in
+// type but `radius` has a logo, and `radius` keeps the model providers' brain icon there while the Radius plugin is off.
 
 import type { KindName } from "@earendil-works/p4/v1";
 import { NeurologyIcon, useComponent, useKindIcon } from "@earendil-works/p4/v1/web";
 import { RadiusMark } from "@earendil-works/p4/v1/web/radius";
 import type { ComponentType, CSSProperties } from "react";
-import { BUILT_IN_MODEL_PROVIDERS, builtInKindOf, CompatibleKind } from "./contract.ts";
+import { builtInKindOf, builtInModelProviders, CompatibleKind } from "./contract.ts";
 import type { ProviderMarkProps } from "./contract.web.ts";
 import { BUILT_IN_PROVIDERS } from "./kinds.ts";
 import { LOGOS } from "./provider-logos.ts";
@@ -66,9 +66,13 @@ export function ProviderMarkView({
 				role="img"
 				viewBox={logo.viewBox}
 			>
-				{logo.paths.map((d) => (
-					<path d={d} key={d} />
-				))}
+				{logo.paths.map((path) =>
+					typeof path === "string" ? (
+						<path d={path} key={path} />
+					) : (
+						<path d={path.d} key={path.d} opacity={path.opacity} />
+					),
+				)}
 			</svg>
 		);
 	const Icon =
@@ -104,7 +108,7 @@ export function ProviderMarkView({
 
 /** Each built-in kind's entry of `BUILT_IN_PROVIDERS`, by the kind's name. */
 const BUILT_IN_OF_KIND: ReadonlyMap<KindName, (typeof BUILT_IN_PROVIDERS)[number]> = new Map(
-	BUILT_IN_MODEL_PROVIDERS.map((Kind, at) => [Kind.name, BUILT_IN_PROVIDERS[at]!]),
+	builtInModelProviders().map((Kind, at) => [Kind.name, BUILT_IN_PROVIDERS[at]!]),
 );
 
 /**

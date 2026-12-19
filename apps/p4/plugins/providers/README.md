@@ -53,7 +53,9 @@ await tools.pi__sessions__session__configure({ model: { provider, model: models[
 ## For people
 
 - **Sign in:** a place's Settings, + New → Model provider, then the provider and how to sign in (subscription or API
-  key; a device code for some). Where no model provider reaches a new session yet, the start screen and Home ask to
+  key; a device code for some). For a built-in provider, choose **Sign in**. For an API key, enter it and
+  choose **Continue**. Once you see **Signed in**, check the name and choose **Make** to add the provider.
+  Where no model provider reaches a new session yet, the start screen and Home ask to
   sign in first ("No model yet. An owner of this Pi signs in to a provider." for anyone who may not make one).
 - **A model provider's Settings:** its status ("Signed in · subscription", "Signed in · API key", Sign in again),
   "Models" with its count and a sheet of them, "Models last refreshed" with Refresh, and its **Prompt cache**: "Cache
@@ -151,6 +153,7 @@ wins over the Pi's of the same name. The file is read live, with comments.
 the server's cache folder (`models/<provider>.json`).
 
 ## More
+The page-side extension points of this plugin and every other, with code: `pi:ui-extension-points`.
 
 `pi:target-api` (by section: "The interfaces and their kinds: model providers, models.json" holds the model provider
 interface, its kinds, `models.json` and the compatible endpoint; "Selections" the model picker and session models;

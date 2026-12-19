@@ -210,6 +210,9 @@ export { completeStaged, type FailedStart, stagedDir, unmarkStaged } from "../..
 export { placedFolder } from "../../placed-folder.ts";
 // The plugins' rows as server code looks them up (`ServerRuntime.plugins.rows()`), and which folder each kind runs.
 export type { AppliedFolder, AppliedIdentity, NameScope, PluginRows };
+// Where Pi Roam's code is on this machine (the built-in plugins, the API, Chord's, Durable's and pi-ai's types), for
+// the docs plugin.
+export { PI_ROAM_CODE, type PiRoamCode } from "../../pi-roam-code.ts";
 // The one reader of a plugin's own files (its README, CHANGELOG and `docs/` topics), at a location `rows()` gives.
 export {
 	type FileStat,
@@ -505,10 +508,10 @@ export type ServerRuntime = {
 	/** The background server's log file: its output and its supervisor's lines (`pi-roam paths`' `log`). */
 	readonly log: string;
 	/**
-	 * Writes a plugin repository on the server's machine against this p4 (`pi-roam plugin new`'s scaffold, the control
-	 * plugin's `plugin-new` and the agents' `new`): its folder new, outside every plugin root of every Pi of this machine
-	 * (`~/…` read in `home`), its name no plugin's of this Pi. Refused (`invalid`) as the scaffold refuses, all or
-	 * nothing; answers the folder's real path and the files written.
+	 * Writes a plugin repository on the server's machine against the Pi Roam that runs (`pi-roam plugin new`'s
+	 * scaffold, the control plugin's `plugin-new` and the agents' `new`): its folder new, outside every plugin root of
+	 * every Pi of this machine (`~/…` read in `home`), its name no plugin's of this Pi. Refused (`invalid`) as the
+	 * scaffold refuses, all or nothing; answers the folder's real path and the files written.
 	 */
 	newPlugin(request: NewPluginArgs, context: Context): Promise<MadePlugin>;
 	/**
@@ -643,7 +646,7 @@ export type WorkerPluginsReport =
 // config file through `configFile`); version 11: `plugins.policy`; version 12: `excluded`; version 13:
 // `plugins.projection`; version 14: `plugins.recheck`; version 15: `newPlugin`; version 16: `startCheck` may answer
 // `policy` (a reader of the older union would take it for ready and restart into a refused start); version 17: a listed
-// source's `needs_p4` state says the p4 that runs (`runs`).
+// source's `needs_p4` state says the Pi Roam version that runs (`runs`).
 export const ServerRuntime = defineRegistry<never, ServerRuntime>("pi.server-runtime", { version: 17 });
 
 /**

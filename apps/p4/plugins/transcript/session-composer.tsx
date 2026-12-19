@@ -1,5 +1,5 @@
 // The composer wired to a conversation (`SessionComposer`, target §18), with its model picker, where it works (a computer
-// icon, its tooltip saying where; a press moves it with Configure) and figures.
+// icon, its tooltip saying where; a press moves it with Configure) and figures in its footer row (`ComposerFooterView`).
 // Nothing for a reader without Send (no disabled composer). On an archived subagent, a send by a reader with Archive
 // restores it first; a reader without Archive gets no composer there. Its model choice, the subagent's name and whether
 // it is archived are the conversation's own (`ConversationChoice`), so another conversation's activity renders it not.
@@ -52,8 +52,10 @@ import {
 } from "react";
 import { DecideChatMode, useChatMode } from "./chat-mode.tsx";
 import { compactAsked } from "./compact-command.ts";
+import { ComposerFooterImpl } from "./composer-footer.tsx";
 import {
 	Composer,
+	ComposerFooterView,
 	type ComposerHandle,
 	type ComposerProps,
 	type SendHow,
@@ -182,17 +184,20 @@ function Wired(
 	const size = contextWindow(shownModels, choice.chosen);
 	const footer = useMemo(
 		() => (
-			<>
-				<FooterPicker
-					models={shownModels}
-					onChange={setter === undefined ? undefined : choice.choose}
-					picker={picker}
-					session={session}
-					value={choice.chosen ?? null}
-				/>
-				<SessionLocation conversation={conversation} look="icon" session={session} />
-				<ConversationFigures model={model} size={size} />
-			</>
+			<ComposerFooterView
+				BuiltIn={ComposerFooterImpl}
+				figures={<ConversationFigures model={model} size={size} />}
+				location={<SessionLocation conversation={conversation} look="icon" session={session} />}
+				pickers={
+					<FooterPicker
+						models={shownModels}
+						onChange={setter === undefined ? undefined : choice.choose}
+						picker={picker}
+						session={session}
+						value={choice.chosen ?? null}
+					/>
+				}
+			/>
 		),
 		[shownModels, setter, choice.chosen, choice.choose, session, conversation, model, size],
 	);

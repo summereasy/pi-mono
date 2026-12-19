@@ -9,14 +9,16 @@ their own entries and tool cards.
 
 - **Conversation** (view `pi.transcript.session`): a session's own view, the main conversation's transcript above its
   composer. It opens where no app draws the session; the coding app draws its own session frame from the same parts.
-- **Steps** (`StepsPane`, a side part of a session's area): one run's thoughts and calls on a timeline.
+- **Steps** (`StepsPane`, a side part of a session's area; on a phone a sheet over the transcript): one run's thoughts
+  and calls on a timeline, the call going on open.
 - **Detail level** (preference `pi.transcript.detail`, 1 to 4, default 2): how much of each turn the transcript shows,
   a person's own, in their settings under Transcript.
 - **Page parts** other plugins place and may swap (`/v1/web/transcript`): `Transcript` (the rows), `SessionComposer`
-  (the composer wired to a conversation), `Composer` (the field alone), `TranscriptColumn`, `TranscriptDock`,
-  `AttachDrop`, `SenderLine`, `WorkingMark`; the extension points `toolCard`, `entryRenderer`, `composerPart`
-  (`ComposerParts`: buttons, completions, attachments) and `SessionParts` (a session frame's header items and side
-  entries).
+  (the composer wired to a conversation; its footer row `ComposerFooterView`: the pickers, where it works, the figures),
+  `AnswerFoot` (the row under a finished answer: Copy, Quote, its time), `Composer` (the field alone),
+  `TranscriptColumn`, `TranscriptDock`, `AttachDrop`, `SenderLine`, `WorkingMark`; the extension points `toolCard`,
+  `entryRenderer`, `composerPart` (`ComposerParts`: buttons, completions, attachments) and `SessionParts` (a session
+  frame's header items and side entries).
 - **Commands**: Stop run, Compact context…, Detail level…, and the composer's keys Send message (Enter), Queue message
   (Alt+Enter), Send to Pi in chat mode, to people otherwise (Mod+Enter), Turn chat mode on or off (Mod+Shift+Enter)
   and Stop the agent (Escape).
@@ -26,9 +28,12 @@ their own entries and tool cards.
 - **Reading.** Your messages, others' under their sender line, the agent's answers as Markdown with the files, people
   and things they name as chips. Between two answers, a run of the agent's work is one line that rolls through its
   steps while it works and then sums them up ("used web_fetch 3 times", its step count and time); pressing it shows
-  the run in the Steps view. What a turn's calls made (files written, pictures) shows after the answer. Markers show
-  where the context was compacted, handed off or begun anew, and where a run stopped. A picture opens in a viewer.
-  Earlier messages load as you scroll up (Load earlier messages); a failed load says so with Retry.
+  the run in the Steps view (on a phone a sheet, dragged down to close). What a turn's calls made (files written, pictures) shows after the answer. Markers show
+  where the context was compacted, handed off or begun anew, and where a run stopped. In a session with tabs,
+  **View summary** or **View note** opens what the agent received in a read-only tab. Press it again to return to
+  that tab. A picture opens in a viewer.
+  Earlier messages load as you scroll up. When you open a search result or an older run in Steps, use **Load earlier
+  messages** to go further back. A failed load offers **Retry**.
 - **Detail level** (Answers only, Standard, With thinking, Every step): set in your own settings or with Detail
   level… in the command menu.
 - **Writing.** "Message Pi…": Send (Enter) steers a working agent, taken at its next step; Queue (Alt+Enter, or Send's
@@ -48,7 +53,8 @@ their own entries and tool cards.
   back into your draft.
 - **Compact context**: `/compact [instructions]` as a message, or Compact context… in the command menu (Configure).
   A running compaction's marker has Cancel (Stop).
-- Quote an answer into the composer, copy an answer.
+- Quote an answer into the composer, copy an answer. A copied selection gives each file chip as its full path; pasted
+  into a composer it gives the chips again.
 
 ## Rules
 
@@ -65,6 +71,7 @@ their own entries and tool cards.
 - A pick and a send go out at once, unordered: a send right after a model pick may go to the previous model.
 
 ## More
+The page-side extension points of this plugin and every other, with code: `pi:ui-extension-points`.
 
 `pi:sessions` ("The transcript", "Read marks"), `pi:target-api` ("Tool cards", "Mentions on the page", "Commands and
 keys"). Related plugins: `pi.sessions` (the conversations it shows), `pi.subagents`, `pi.mentions` (`@`), `pi.prompt`

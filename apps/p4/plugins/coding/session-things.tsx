@@ -12,6 +12,7 @@ import { Button } from "@earendil-works/elanor-react";
 import type { ManagedRow, SessionId } from "@earendil-works/p4/v1";
 import {
 	ErrorLine,
+	ExpandMoreIcon,
 	HereRows,
 	Popover,
 	RowList,
@@ -31,10 +32,11 @@ import styles from "./coding.module.css";
 import { messages } from "./messages.ts";
 
 /**
- * What Things · N shows: the things living in the session but its fixed ones (`ready`, none while loading, or when the
- * listing is refused: nothing of the session's is the reader's to manage), or why its listing failed.
+ * What Things · N shows: the things living in the session but its fixed ones (`ready`, none when the listing is
+ * refused: nothing of the session's is the reader's to manage), while their listing loads, or why it failed.
  */
 export type SessionThingRows =
+	| { readonly kind: "loading" }
 	| { readonly kind: "ready"; readonly rows: readonly ManagedRow[] }
 	| { readonly kind: "failed"; readonly error: string };
 
@@ -43,12 +45,15 @@ const HERE = { from: "here" } as const;
 
 const NONE: SessionThingRows = { kind: "ready", rows: [] };
 
+const LOADING: SessionThingRows = { kind: "loading" };
+
 /** The things living in session `session` but its fixed ones, its own agent thing among them (`SessionThingRows`). */
 export function useSessionThings(session: SessionId): SessionThingRows {
 	const managed = useManagedThings(session, HERE);
 	return useMemo(() => {
 		switch (managed.kind) {
 			case "loading":
+				return LOADING;
 			case "unavailable":
 				return NONE;
 			case "failed":
@@ -62,7 +67,13 @@ export function useSessionThings(session: SessionId): SessionThingRows {
 /**
  * Things · N of session `session` over its `things` (`useSessionThings`, rows there or a failure; see the file's head).
  */
-export function SessionThings({ session, things }: { readonly session: SessionId; readonly things: SessionThingRows }) {
+export function SessionThings({
+	session,
+	things,
+}: {
+	readonly session: SessionId;
+	readonly things: Exclude<SessionThingRows, { readonly kind: "loading" }>;
+}) {
 	const { t } = useMessages(messages);
 	const narrow = useNarrowViewport();
 	const sheet = useSheet();
@@ -97,9 +108,11 @@ export function SessionThings({ session, things }: { readonly session: SessionId
 	const inSheet = narrow || sheet.isOpen(SHEET);
 	const trigger = (
 		<Button
+			className={styles.thingsButton}
 			data-coding-things=""
 			density="compact"
 			hierarchy="tertiary"
+			iconEnd={<ExpandMoreIcon />}
 			onClick={inSheet ? () => sheet.open(SHEET) : undefined}
 		>
 			{label}

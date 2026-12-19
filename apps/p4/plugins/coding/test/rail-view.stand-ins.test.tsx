@@ -2,8 +2,8 @@
 // page stand-ins (`coding-stand-ins.tsx`), with the exact history moves of each step: a place's Settings from its ⋯ in
 // one step; a place's and a session's row dragged as their mentions, with their address (at the Pi's public origin once
 // known, the page's own while it isn't, the drag never held back); a project's + with Session
-// opening the start screen there, Back returning; + New and Search, then Inbox, no headings, each session once,
-// sessions then places then things (on by the rail foot's things switch); + New opens the add sheet at once
+// opening the start screen there, Back returning; Search and Inbox above + New, no headings, each session once,
+// sessions, places, Archive and things (on by the rail foot's things switch); + New opens the add sheet at once
 // (Recommended first), Back closes it; a place opening with another app: its icon labelled, a click on it leaves the
 // coding app for that app in one step, Back returns, a session below it stays in the coding app with no "Open in" in
 // its ⋯, its link by id at once and its mark once its own facts are in; a level's sessions all shown, newest first; Pin
@@ -13,7 +13,8 @@
 // archiving the shown session opens the one below it in place; a plugin's section, its rows open and
 // have their menus, a row menu's Settings opens the Settings face and Back returns; a plugin's thing rows and sessions
 // below a folded place have their menus, Hide on a shown override thing with things off; a plugin's thing in a folded
-// session linked as the rail knows it; a folded session renamed from its menu; a redesign replacing `RailView` with
+// session linked as the rail knows it; a folded session renamed from its menu; inline edits by double click or keyboard,
+// a cold or refused permission, a moved focus, a concurrent rename, an IME and refused writes; a redesign replacing `RailView` with
 // `replaces`. The rest in a browser on the real server: `rail-view.test.ts` (ERNDL-1768).
 
 import assert from "node:assert/strict";
@@ -169,7 +170,7 @@ for (const viewport of [DESKTOP, PHONE]) {
 		});
 
 		// Mario, 2026-12-08: the rail was four rows of chrome, headings, Active repeating the session, a tree-hide button.
-		it(`draws Inbox below New and Search, no headings, each session once; the foot's switch shows things (${form})`, async () => {
+		it(`draws Search and Inbox above New, no headings, each session once; the foot's switch shows things (${form})`, async () => {
 			page = await codingStandIns(
 				{
 					address: at([PI, LOOSE]),
@@ -186,24 +187,25 @@ for (const viewport of [DESKTOP, PHONE]) {
 			await present(`${rail} [data-coding-row='${P3}']`);
 			const toolbar = `${rail} [data-coding-rail-actions]`;
 			const search = await present(`${toolbar} [data-coding-search-toggle]`);
+			const inbox = await present(`${toolbar} [data-coding-search-toggle] + [data-coding-inbox-entry]`);
 			assert.equal(search.textContent, "");
-			const more = await present(
-				`${toolbar} [data-coding-new] + [data-coding-search-toggle] + [data-coding-new-more]`,
-			);
+			assert.equal(inbox.textContent, "");
+			const create = await present(`${rail} [data-coding-new]`);
+			const more = await present(`${rail} [data-coding-new] + [data-coding-new-more]`);
+			search.focus();
+			for (const next of [inbox, create, more]) {
+				await page.user.keyboard("{Tab}");
+				assert.ok(document.activeElement === next, "Tab follows the displayed order");
+			}
 			const sections = document.querySelectorAll<HTMLElement>(
 				`${rail} [data-coding-browse] > [data-coding-section]`,
 			);
 			assert.deepEqual(
 				Array.from(sections, (section) => section.dataset.codingSection),
-				["pi.coding.inbox", "pi.coding.pinned-section", "pi.coding.places"],
+				["pi.coding.pinned-section", "pi.coding.places"],
 			);
-			const inbox = await present(
-				`${rail} [data-coding-section="pi.coding.inbox"] > button[data-coding-inbox-entry]`,
-			);
-			assert.equal(inbox.textContent, "Inbox");
-			more.focus();
-			await page.user.keyboard("{Tab}");
-			assert.ok(document.activeElement === inbox, "Inbox is the next tab stop after the toolbar");
+			assert.equal(document.querySelectorAll(`${rail} [data-coding-inbox-entry]`).length, 1);
+			await present(`${rail} [data-coding-level='${PI}'] > ul + [data-coding-archive] [data-coding-archive-fold]`);
 			assert.ok(document.querySelector(`${rail} [data-coding-search]`) === null);
 			assert.ok(document.querySelector(`${rail} [data-coding-pinned-label]`) === null, "no label without pins");
 			assert.ok(document.querySelector(`${rail} h3`) === null, "no headings");
@@ -319,6 +321,209 @@ describe("a place opening with another app in the rail", () => {
 		assert.ok(document.querySelector("[data-coding-action='pi.coding.open-in']") === null, "no Open in");
 		assert.deepEqual(page.errors, []);
 	});
+});
+
+describe("inline rename in the rail", () => {
+	const session = `[data-coding-row='${LOOSE}']`;
+	const project = `[data-coding-row='${P3}']`;
+	const field = "[data-coding-rename]";
+	const writes = () => page!.log.calls.filter(({ method }) => method === "setName" || method === "renameThing");
+
+	for (const outcome of ["granted", "refused", "left"] as const) {
+		it(`a double click opens the session at once but waits for its own Rename (${outcome})`, async () => {
+			page = await codingStandIns({ address: at([PI]), viewport: DESKTOP }, context);
+			const link = await present(session);
+			const other = await present(project);
+			if (outcome === "refused") page.behavior.setTicks(LOOSE, []);
+			const { frames } = page;
+			const before = page.log.moves.length;
+			frames.gate(LOOSE);
+			try {
+				await page.user.dblClick(link);
+				await present(`${session}[aria-busy='true']`);
+				assert.ok(document.querySelector(field) === null, "no field before permission");
+				assert.equal(page.log.moves[before]?.kind, "push");
+				if (outcome === "left") other.focus();
+			} finally {
+				frames.release();
+			}
+			await present(`[data-coding-session='${LOOSE}']`);
+			await present(`${session}:not([aria-busy])`);
+			assert.deepEqual(
+				page.log.moves.slice(before).map(({ kind }) => kind),
+				["push", "replace"],
+			);
+			if (outcome === "granted") {
+				const input = await present(field);
+				assert.ok(input instanceof HTMLInputElement && document.activeElement === input);
+				assert.equal(input.value.slice(input.selectionStart!, input.selectionEnd!), "Loose ends");
+				await page.user.keyboard("Not saved{Escape}");
+				assert.ok(document.activeElement === link, "Escape returns to the row");
+			} else {
+				assert.ok(document.querySelector(field) === null);
+				if (outcome === "left") assert.ok(document.activeElement === other);
+			}
+			assert.deepEqual(writes(), []);
+			assert.deepEqual(page.errors, []);
+		});
+	}
+
+	it("the keyboard menu edits a place opening in another app without navigating; IME keys leave its field alone", async () => {
+		page = await codingStandIns(
+			{
+				address: at([PI]),
+				viewport: DESKTOP,
+				facets: TEST_APP,
+				p3OpensWith: { kind: "app", app: BOARD },
+			},
+			context,
+		);
+		await present(`${project} [data-coding-opens-in]`);
+		const link = await present(project);
+		link.focus();
+		await page.user.keyboard("{ContextMenu}");
+		const rename = await present("[data-coding-menu] [data-coding-action='pi.coding.rename']");
+		rename.focus();
+		await page.user.keyboard("{Enter}");
+		const input = await present(`[data-coding-item='${P3}'] ${field}:focus`);
+		await page.user.keyboard("New name");
+		for (const key of ["Enter", "Escape"]) {
+			assert.ok(fireEvent.keyDown(input, { key, isComposing: true }));
+			assert.ok(fireEvent.keyDown(input, { key, keyCode: 229 }));
+		}
+		assert.ok(fireEvent.keyDown(input, { key: "F10", code: "F10", shiftKey: true }), "native keyboard menu");
+		assert.ok(fireEvent.contextMenu(input), "native text menu");
+		const shortcuts: string[] = [];
+		const pressed = (event: KeyboardEvent) => {
+			if (event.ctrlKey && !event.defaultPrevented) shortcuts.push(event.key);
+		};
+		document.body.addEventListener("keydown", pressed);
+		try {
+			fireEvent.keyDown(input, { key: "k", ctrlKey: true });
+		} finally {
+			document.body.removeEventListener("keydown", pressed);
+		}
+		assert.deepEqual(shortcuts, ["k"], "global shortcuts still bubble");
+		assert.ok(document.activeElement === input);
+		await page.user.keyboard("{Escape}");
+		assert.ok(document.activeElement === link);
+		assert.equal(page.history.url, at([PI]));
+		assert.deepEqual(writes(), []);
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("a live rename cannot turn an untouched draft into a write; blank and unchanged names also save nothing", async () => {
+		page = await codingStandIns({ address: at([PI]), viewport: DESKTOP }, context);
+		const link = await present(project);
+		await page.user.dblClick(link);
+		await present(field);
+		page.behavior.rename(P3, "Changed elsewhere");
+		await waitFor(() => assert.equal(link.textContent, "Changed elsewhere"));
+		await page.user.keyboard("{Enter}");
+		for (const value of ["   ", " Changed elsewhere "]) {
+			await page.user.dblClick(link);
+			await present(field);
+			await page.user.keyboard(`${value}{Enter}`);
+			assert.ok(document.activeElement === link);
+		}
+		assert.deepEqual(writes(), []);
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("Enter then blur writes once, leaves focus elsewhere and keeps a refused draft and its error for correction", async () => {
+		const answer = Promise.withResolvers<null>();
+		page = await codingStandIns(
+			{
+				address: at([PI]),
+				viewport: DESKTOP,
+				answers: ({ method }) =>
+					method === "setName" ? (writes().length === 1 ? answer.promise : null) : undefined,
+			},
+			context,
+		);
+		const link = await present(project);
+		const other = await present(session);
+		await page.user.dblClick(link);
+		const input = await present(field);
+		assert.ok(input instanceof HTMLInputElement);
+		await page.user.keyboard("  Proposed  {Enter}{Enter}");
+		await waitFor(() => assert.equal(writes().length, 1));
+		assert.ok(input.readOnly);
+		other.focus();
+		answer.reject(new Error("Name refused"));
+		const alert = await present(`[data-coding-item='${P3}'] [role=alert]`);
+		assert.ok(document.activeElement === other);
+		assert.equal(input.value, "  Proposed  ");
+		assert.equal(input.getAttribute("aria-invalid"), "true");
+		assert.ok(document.getElementById(input.getAttribute("aria-describedby")!)?.contains(alert));
+		assert.equal(alert.textContent, "That didn't work: Name refused");
+		await page.user.clear(input);
+		await page.user.keyboard("  Corrected  ");
+		other.focus();
+		await waitFor(() => assert.ok(!input.isConnected));
+		assert.ok(document.activeElement === other);
+		assert.deepEqual(
+			writes().map(({ args }) => args),
+			[{ name: "Proposed" }, { name: "Corrected" }],
+		);
+		assert.deepEqual(page.errors, []);
+	});
+
+	it("a local thing uses its menu's renameThing; a late success does not take focus back", async () => {
+		const answer = Promise.withResolvers<null>();
+		page = await codingStandIns(
+			{
+				address: at([PI]),
+				viewport: DESKTOP,
+				thingsInPi: [{ thing: tools, kind: CodingToolsKind.name, name: "Tools", ticks: ["read"] }],
+				answers: ({ method }) => (method === "renameThing" ? answer.promise : undefined),
+			},
+			context,
+		);
+		await page.user.click(await present("[data-coding-things-switch='off']"));
+		await page.user.dblClick(await present(`[data-coding-thing='${tools}']`));
+		const input = await present(field);
+		await page.user.keyboard("New tools{Enter}");
+		await waitFor(() => assert.equal(writes().length, 1));
+		const other = await present(session);
+		other.focus();
+		answer.resolve(null);
+		await waitFor(() => assert.ok(!input.isConnected));
+		assert.ok(document.activeElement === other);
+		assert.deepEqual(
+			writes().map(({ params, args }) => ({ params, args })),
+			[{ params: { workspace: PI }, args: { thing: tools, name: "New tools" } }],
+		);
+		assert.deepEqual(page.errors, []);
+	});
+
+	for (const viewport of [DESKTOP, PHONE]) {
+		it(`leaves touch and modified clicks to the link (${viewport.phone ? "phone" : "desktop"})`, async () => {
+			page = await codingStandIns({ address: at([PI]), viewport }, context);
+			await openRail(page, viewport);
+			const link = await present(project);
+			// Observe clicks after React, before the document follows the link or the browser opens another tab.
+			const prevented: boolean[] = [];
+			const observe = (event: MouseEvent) => {
+				prevented.push(event.defaultPrevented);
+				event.preventDefault();
+			};
+			document.body.addEventListener("click", observe);
+			try {
+				for (const pointerType of ["touch", "mouse"]) {
+					for (const detail of [1, 2]) {
+						fireEvent.pointerDown(link, { pointerType });
+						fireEvent.click(link, { detail, ctrlKey: pointerType === "mouse" && !viewport.phone });
+					}
+				}
+			} finally {
+				document.body.removeEventListener("click", observe);
+			}
+			assert.deepEqual(prevented, [false, false, false, false]);
+			assert.ok(document.querySelector(field) === null);
+			assert.deepEqual(page.errors, []);
+		});
+	}
 });
 
 /** Six sessions in Pi, newest first, after which Loose ends (never touched) is the oldest. */
@@ -593,52 +798,64 @@ describe("a level's sessions", () => {
 		assert.deepEqual(page.errors, []);
 	});
 
-	it("archiving the shown one opens the one below it in its place; another's archive moves nothing (desktop)", async () => {
-		const inPi = NEWER.map((session, i) => ({
-			...sessionPlace(session, `S${i + 1}`),
-			facts: { touchedAt: ids.epochMs(100 - i) },
-		}));
-		page = await codingStandIns(
-			{
-				address: at([PI, NEWER[1]!]),
-				viewport: DESKTOP,
-				inPi,
-				answers: (call) => (call.method === "archiveWorkspace" ? { archived: true } : undefined),
-			},
-			context,
-		);
-		const archive = async (session: string) => {
-			await page!.user.click(await present(`[data-coding-item='${session}'] [data-coding-more]`));
-			await page!.user.click(await present("[data-coding-menu] [data-coding-action='pi.coding.archive']"));
-			await waitFor(() => assert.ok(document.querySelector("[data-coding-menu]") === null, "the menu closed"));
-		};
-		const before = page.log.moves.length;
-		await archive(NEWER[4]!);
-		page.behavior.removeChild(NEWER[4]!);
-		await waitFor(() =>
-			assert.equal(
-				document.activeElement?.getAttribute("data-coding-row"),
-				NEWER[5],
-				"Archive focuses the neighbour",
-			),
-		);
-		assert.equal(page.log.moves.length, before, "not the shown one: no move");
-		await archive(NEWER[1]!);
-		await waitFor(() => assert.equal(page!.history.url, at([PI, NEWER[2]!])));
-		page.behavior.removeChild(NEWER[1]!);
-		await waitFor(() =>
-			assert.equal(
-				document.activeElement?.getAttribute("data-coding-row"),
-				NEWER[2],
-				"Archive focuses the session it opens",
-			),
-		);
-		assert.ok(
-			page.log.moves.slice(before).every((move) => move.kind === "replace"),
-			"in place: Back never returns to it",
-		);
-		assert.deepEqual(page.errors, []);
-	});
+	// Mario, 2026-12-18: on a phone the neighbour opened under the drawer, then its close went back to the archived one.
+	for (const viewport of [DESKTOP, PHONE]) {
+		const form = viewport.phone ? "phone" : "desktop";
+		it(`archiving the shown one opens its place's start composer in its place; another's archive moves nothing (${form})`, async () => {
+			const inPi = NEWER.map((session, i) => ({
+				...sessionPlace(session, `S${i + 1}`),
+				facts: { touchedAt: ids.epochMs(100 - i) },
+			}));
+			page = await codingStandIns(
+				{
+					address: at([PI, NEWER[1]!]),
+					viewport,
+					inPi,
+					answers: (call) => (call.method === "archiveWorkspace" ? { archived: true } : undefined),
+				},
+				context,
+			);
+			const menu = viewport.phone ? "[data-coding-menu-sheet]" : "[data-coding-menu]";
+			const archive = async (session: string) => {
+				await page!.user.click(await present(`[data-coding-item='${session}'] [data-coding-more]`));
+				await page!.user.click(await present(`${menu} [data-coding-action='pi.coding.archive']`));
+				await waitFor(() => assert.ok(document.querySelector(menu) === null, "the menu closed"));
+			};
+			await present(`[data-coding-session='${NEWER[1]}']`);
+			await openRail(page, viewport);
+			const before = page.log.moves.length;
+			await archive(NEWER[4]!);
+			page.behavior.removeChild(NEWER[4]!);
+			await waitFor(() =>
+				assert.equal(
+					document.activeElement?.getAttribute("data-coding-row"),
+					NEWER[5],
+					"Archive focuses the neighbour",
+				),
+			);
+			assert.equal(page.log.moves.length, before, "not the shown one: no move");
+			await archive(NEWER[1]!);
+			await waitFor(() => assert.equal(page!.history.url, at([PI])));
+			page.behavior.removeChild(NEWER[1]!);
+			await present("[data-coding-start-composer]");
+			assert.ok(document.querySelector("[data-coding-session]") === null, "no session shows");
+			if (viewport.phone)
+				await waitFor(() =>
+					assert.ok(document.querySelector("[data-coding-drawer]") === null, "the drawer closed"),
+				);
+			const behind = page.history.urls().slice(0, page.history.index + 1);
+			assert.ok(!behind.includes(at([PI, NEWER[1]!])), "Back never returns to it");
+			assert.ok(
+				page.log.moves.slice(before).every((move) => move.kind !== "push"),
+				"no history step",
+			);
+			assert.ok(
+				page.log.moves.slice(before).every((move) => move.to !== at([PI, NEWER[2]!])),
+				"never the neighbour",
+			);
+			assert.deepEqual(page.errors, []);
+		});
+	}
 });
 
 // A place opening with another app links by its id at once (the page resolves the app on arrival); its mark waits for
@@ -711,7 +928,10 @@ describe("a redesigned rail", () => {
 			},
 			context,
 		);
-		await present(`[data-test-my-rail='${PI}'] [data-coding-places]`);
+		const rail = `[data-test-my-rail='${PI}']`;
+		await present(`${rail} [data-coding-places] [data-coding-archive]`);
+		await present(`${rail} > [data-test-my-section="pi.coding.inbox"] > [data-coding-inbox-entry]`);
+		assert.equal(document.querySelectorAll(`${rail} [data-coding-inbox-entry]`).length, 1);
 		assert.ok(document.querySelector("[data-coding-rail]") === null, "the built-in rail replaced");
 		assert.deepEqual(page.errors, []);
 	});
@@ -721,6 +941,29 @@ for (const viewport of [DESKTOP, PHONE]) {
 	const form = viewport.phone ? "phone" : "desktop";
 
 	describe(`a plugin's section in the rail (${form})`, () => {
+		it("places a contributed action by order in the header and keeps it mounted while searching", async () => {
+			page = await codingStandIns(
+				{ address: at([PI]), viewport, facets: [{ name: "coding-pins", facet: codingPins }] },
+				context,
+			);
+			await openRail(page, viewport);
+			const header = "[data-coding-rail-actions]";
+			const search = await present(`${header} [data-coding-search-toggle]`);
+			const extra = `[data-test-root-action='${PI}']`;
+			const action = await present(`${header} [data-coding-search-toggle] + ${extra}`);
+			await present(`${header} ${extra} + [data-coding-inbox-entry]`);
+			assert.equal(document.querySelectorAll(extra).length, 1, "no second copy among the groups");
+			await page.user.click(action);
+			await present("[data-coding-things-switch='on']");
+			await page.user.click(search);
+			await present("[data-coding-search]");
+			assert.ok(action.closest("[hidden]"), "the field replaces the header");
+			await page.user.keyboard("{Escape}");
+			await waitFor(() => assert.ok(document.activeElement === search));
+			assert.ok(document.querySelector(extra) === action && !action.closest("[hidden]"));
+			assert.deepEqual(page.errors, []);
+		});
+
 		it(`draws its rows: they open and have menus; a menu's Settings opens Settings, Back returns (${form})`, async () => {
 			page = await codingStandIns(
 				{ address: at([PI, P3]), viewport, facets: [{ name: "coding-pins", facet: codingPins }] },
@@ -807,8 +1050,8 @@ for (const viewport of [DESKTOP, PHONE]) {
 			await openRail(page, viewport);
 			await page.user.click(await present(`[data-coding-item='${LOOSE}'] [data-coding-more]`));
 			await page.user.click(await present("[data-coding-action='pi.coding.rename']"));
-			// The name a field in place (a rename-only sheet on a desktop, the sheet's head on a phone): Enter saves.
-			const field = await present("[data-things-row-rename]");
+			// The name a field in place (the row on a desktop, the sheet's head on a phone): Enter saves.
+			const field = await present(viewport.phone ? "[data-things-row-rename]" : "[data-coding-rename]");
 			await page.user.clear(field);
 			await page.user.type(field, "Renamed loose{Enter}");
 			await waitFor(() =>

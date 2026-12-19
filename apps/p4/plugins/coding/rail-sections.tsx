@@ -6,8 +6,8 @@
 // (things on) follow its places at its rows' indent (Pi's under its label, "Global"); an open place with nothing to
 // show says so there (where its sessions all show in Pinned: how many). Every fold that is no place's (the root's
 // Archive, a group of things, the inherited and the disabled things) is one `FoldLine`, which toggles; every fold is
-// kept per person on this device (`rail-folds.ts`). `FoldLine` is a button of the rail's own, not Elanor's
-// `SideNavigation` collapsible: its trigger puts all it holds in one clamped label (no lead column for the icon, no
+// kept per person on this device (`rail-folds.ts`). `FoldLine` uses Elanor's Button on the rail's grid. The
+// `SideNavigation` collapsible puts all it holds in one clamped label (no lead column for the icon, no
 // count before the chevron) and its panel pads its top, insets its links by its own measure and animates its height,
 // against the rows' grid and their 28 px nesting. The root's Archive is read only while open, as the app's list (its
 // screen the app's, not the history entry's: switching sessions keeps what More loaded and opens no new list); its
@@ -56,6 +56,7 @@ import type {
 	HeldLevel,
 	LevelAnswer,
 	LevelThings,
+	Opening,
 	RailDialog,
 	RailModel,
 	RowMenu,
@@ -63,9 +64,9 @@ import type {
 	ThingRow,
 } from "./rail-model.ts";
 
-/** The Places section: the tree from the rail's root. */
+/** The tree from the rail's root, with Archive after its places. */
 export function PlacesSection({ root, model }: { readonly root: WorkspaceId; readonly model: RailModel }) {
-	// One element while the root stays: the memoized `LevelView` draws it, and a new one would draw the level again.
+	// Toggling Things changes the rail model but shouldn't redraw every loaded Archive row.
 	const archive = useMemo(() => <ArchiveFold root={root} />, [root]);
 	return (
 		<nav data-coding-places={root}>
@@ -89,6 +90,7 @@ function ArchiveFold({ root }: { readonly root: WorkspaceId }) {
 				<SideNavigation.List>
 					<SideNavigation.Item>
 						<FoldLine
+							className={styles.archiveFold}
 							data={{ "data-coding-archive-fold": "" }}
 							Icon={ArchiveIcon}
 							nameData={{ "data-coding-archive-name": "" }}
@@ -272,15 +274,15 @@ function ArchivedItem({ row, root }: { readonly row: ArchivedRow; readonly root:
 				state={state}
 			>
 				{lead}
-				<button
+				<Button
 					aria-description={t("restoreAndOpen")}
 					className={`${styles.archivedText} ${styles.restoreLine}`}
 					data-coding-restore-line={row.workspace}
+					hierarchy="tertiary"
 					onClick={() => action.run(restoreAndOpen)}
-					type="button"
 				>
 					{text}
-				</button>
+				</Button>
 			</MenuActions>
 			<ErrorLine text={action.error} />
 		</SideNavigation.Item>
@@ -289,7 +291,7 @@ function ArchivedItem({ row, root }: { readonly row: ArchivedRow; readonly root:
 
 /**
  * An open level no row holds (the root, an inert level): it holds its `Workspace` with its children. `children`: what
- * follows its places (the root's Archive).
+ * follows its places (Archive at the root).
  */
 function OwnLevel({
 	workspace,
@@ -309,25 +311,27 @@ function OwnLevel({
 	);
 }
 
-/** An open present place the person opened: its row holds its `Workspace` already; this watches its children. */
-function RowLevel({
-	row,
-	model,
-}: {
+type PlaceLevelProps = {
 	readonly row: RailRow & { readonly kind: "workspace" };
 	readonly model: RailModel;
-}) {
+};
+
+/**
+ * Keep the reader that opened the level until it folds. If the address reaches a manually expanded place, switching
+ * readers would remount its rows and lose the rename started by the same double click.
+ */
+function OpenLevel({ opening, row, model }: PlaceLevelProps & { readonly opening: Exclude<Opening, "folded"> }) {
+	const [openedBy] = useState(opening);
+	return openedBy === "path" ? <PathLevel model={model} row={row} /> : <RowLevel model={model} row={row} />;
+}
+
+/** An open present place the person opened: its row holds its `Workspace` already; this watches its children. */
+function RowLevel({ row, model }: PlaceLevelProps) {
 	return <LevelOf answer={model.source.useRowLevel(row.workspace, row.path)} model={model} />;
 }
 
 /** An open present place the address's path opened: its children read, so its first answer carries them. */
-function PathLevel({
-	row,
-	model,
-}: {
-	readonly row: RailRow & { readonly kind: "workspace" };
-	readonly model: RailModel;
-}) {
+function PathLevel({ row, model }: PlaceLevelProps) {
 	return <LevelOf answer={model.source.usePathLevel(row.workspace, row.path)} model={model} />;
 }
 
@@ -345,31 +349,24 @@ function LevelOf({
 	readonly children?: ReactNode;
 }) {
 	const { t } = useMessages(messages);
-	// `children` (the root's Archive) read their own: they show whatever the level answers.
-	switch (answer.kind) {
-		case "loading":
-			return children;
-		case "unavailable":
-			return (
-				<>
-					<Text className={styles.quiet}>{answer.why ?? t("notAvailable")}</Text>
-					{children}
-				</>
-			);
-		case "failed":
-			return (
-				<>
-					<ErrorLine text={answer.error} />
-					{children}
-				</>
-			);
-		case "ready":
-			return (
-				<TreeLevel level={answer.value} model={model}>
-					{children}
-				</TreeLevel>
-			);
-	}
+	const notice =
+		answer.kind === "unavailable" ? (
+			<Text className={styles.quiet}>{answer.why ?? t("notAvailable")}</Text>
+		) : answer.kind === "failed" ? (
+			<ErrorLine text={answer.error} />
+		) : null;
+	if (answer.kind !== "ready" && children === undefined) return notice;
+	// Only the root has trailing children. Keep their parent mounted so Archive keeps focus as
+	// the answer changes. Until ready, draw an empty list without holding the root's things.
+	const level = answer.kind === "ready" ? answer.value : { path: model.rootPath, present: false, children: undefined };
+	return (
+		<>
+			{notice}
+			<TreeLevel level={level} model={model}>
+				{children}
+			</TreeLevel>
+		</>
+	);
 }
 
 /**
@@ -407,8 +404,8 @@ function TreeLevel({
 }
 
 /**
- * The rows of a held level (see the file's head): its sessions, its places, `children` (the root's Archive, which
- * belongs with them), then its things; an open place below the root with nothing to show its `EmptyNote`. Rendered
+ * The rows of a held level (see the file's head): its sessions, its places, `children` (Archive at the
+ * root), then its things; an open place below the root with nothing to show its `EmptyNote`. Rendered
  * again only for its own level's change.
  */
 const LevelView = memo(function LevelView({
@@ -512,7 +509,7 @@ const WorkspaceItem = memo(function WorkspaceItem({
 });
 
 /** What shows below a workspace's row: its level while open (see `WorkspaceItem`), nothing while folded. */
-function Below({ row, model }: { readonly row: RailRow & { readonly kind: "workspace" }; readonly model: RailModel }) {
+function Below({ row, model }: PlaceLevelProps) {
 	const opening = model.state.useOpening(row.workspace);
 	if (row.presence.kind === "inert")
 		return (
@@ -523,7 +520,7 @@ function Below({ row, model }: { readonly row: RailRow & { readonly kind: "works
 	if (!model.folds(row) || opening === "folded") return null;
 	return (
 		<Nested>
-			{opening === "path" ? <PathLevel model={model} row={row} /> : <RowLevel model={model} row={row} />}
+			<OpenLevel model={model} opening={opening} row={row} />
 		</Nested>
 	);
 }
@@ -720,6 +717,7 @@ const FOLDS = {
  * open) at its end. The whole line is one button: it opens nowhere. `data` marks the button, `nameData` its title.
  */
 function FoldLine({
+	className,
 	title,
 	Icon,
 	count,
@@ -728,6 +726,7 @@ function FoldLine({
 	data,
 	nameData,
 }: {
+	readonly className?: string;
 	readonly title: string;
 	readonly Icon: ComponentType;
 	readonly count?: number;
@@ -737,11 +736,11 @@ function FoldLine({
 	readonly nameData: Readonly<Record<`data-${string}`, string>>;
 }) {
 	return (
-		<button
+		<Button
 			aria-expanded={open}
-			className={`${styles.line} ${styles.foldLine}`}
+			className={`${styles.line} ${styles.foldLine} ${className ?? ""}`}
+			hierarchy="tertiary"
 			onClick={() => onToggle(!open)}
-			type="button"
 			{...data}
 		>
 			<span className={styles.lead}>
@@ -756,6 +755,6 @@ function FoldLine({
 					<KeyboardArrowDownIcon />
 				</span>
 			</span>
-		</button>
+		</Button>
 	);
 }
