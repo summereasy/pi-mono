@@ -13,7 +13,7 @@
 - **日期**: 2026-12-16
 - **变更**:
   - `AssistantMessage` 新增可选字段 `firstTokenMs`，由 `AssistantMessageEventStream` 在首个非空 delta（`text_delta` / `thinking_delta` / `toolcall_delta`）到达时与 `durationMs` 同源计时，随消息持久化
-  - 交互模式 footer 在 `↓output` 后显示最近一条回复的 decode 速度 `output ÷ (durationMs − firstTokenMs)`；无 `firstTokenMs` 的历史消息退化为整段 `durationMs`；provider 未流式输出的 reasoning tokens 不计入；error / aborted 回复不显示
+  - 交互模式 footer 在 `↓output` 后显示整个 session 的累积加权 decode 速度 `Σoutput ÷ Σ(durationMs − firstTokenMs)`；无 `firstTokenMs` 的历史消息退化为整段 `durationMs`；provider 未流式输出的 reasoning tokens 不计入；error / aborted / 无计时的回复直接跳过不计入（无任何可测回复时不显示）
 - **文件**:
   - `packages/ai/src/types.ts`
   - `packages/ai/src/utils/event-stream.ts`

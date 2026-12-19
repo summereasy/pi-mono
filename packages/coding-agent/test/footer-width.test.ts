@@ -436,18 +436,31 @@ describe("FooterComponent width handling", () => {
 		expect(stripAnsi(footer.render(120)[1])).toContain("↓1.0k 250t/s");
 	});
 
-	it("follows the latest reply and shows no speed when it cannot be measured", () => {
+	it("shows cumulative time-weighted decode speed and skips unmeasurable replies", () => {
 		const session = createSession({ sessionName: "" });
 		const entries = session.sessionManager.getEntries();
-		entries.push(assistantEntry(900, { durationMs: 6_000, firstTokenMs: 1_000, stopReason: "stop" }));
+		entries.push(assistantEntry(10, { durationMs: 1_000, firstTokenMs: 500, stopReason: "stop" }));
 		const footer = new FooterComponent(session, createFooterData(1));
 
-		expect(stripAnsi(footer.render(120)[1])).toContain("180t/s");
+		expect(stripAnsi(footer.render(120)[1])).toContain("20t/s");
 
-		entries.push(assistantEntry(300, { durationMs: 1_000, firstTokenMs: 500, stopReason: "stop" }));
-		expect(stripAnsi(footer.render(120)[1])).toContain("600t/s");
+		// Weighted average: (10 + 1000) / (500 + 10000) * 1000 ≈ 96.2 -> 96t/s (not simple mean 60t/s).
+		entries.push(assistantEntry(1_000, { durationMs: 11_000, firstTokenMs: 1_000, stopReason: "stop" }));
+		expect(stripAnsi(footer.render(120)[1])).toContain("96t/s");
 
 		entries.push(assistantEntry(400, { durationMs: 1_000, firstTokenMs: 100, stopReason: "error" }));
+		entries.push(assistantEntry(400, { durationMs: 1_000, firstTokenMs: 100, stopReason: "aborted" }));
+		entries.push(assistantEntry(400, { stopReason: "stop" }));
+		expect(stripAnsi(footer.render(120)[1])).toContain("96t/s");
+	});
+
+	it("omits speed when no reply can be measured", () => {
+		const session = createSession({ sessionName: "" });
+		const entries = session.sessionManager.getEntries();
+		entries.push(assistantEntry(400, { durationMs: 1_000, firstTokenMs: 100, stopReason: "error" }));
+		entries.push(assistantEntry(400, { stopReason: "stop" }));
+		const footer = new FooterComponent(session, createFooterData(1));
+
 		expect(stripAnsi(footer.render(120)[1])).not.toContain("t/s");
 	});
 });

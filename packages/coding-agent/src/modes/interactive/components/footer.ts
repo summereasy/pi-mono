@@ -33,11 +33,10 @@ export function formatTokens(count: number): string {
 }
 
 /**
- * Decode speed of one reply in output tokens per second: tokens decoded over the window from the reply's first
- * streamed token to its end. A reply without first-token timing falls back to its full duration, which includes the
- * wait for that token.
+ * Output tokens decoded and the time spent decoding one reply (from its first streamed token to its end).
+ * A reply without first-token timing falls back to its full duration, which includes the wait for that token.
  */
-function decodeTokensPerSecond(message: AssistantMessage): number | undefined {
+function decodeTiming(message: AssistantMessage): { tokens: number; decodeMs: number } | undefined {
 	if (message.durationMs === undefined || message.stopReason === "error" || message.stopReason === "aborted") {
 		return undefined;
 	}
@@ -49,7 +48,7 @@ function decodeTokensPerSecond(message: AssistantMessage): number | undefined {
 	const tokens = streamedThinking ? message.usage.output : message.usage.output - (message.usage.reasoning ?? 0);
 	const decodeMs = message.durationMs - (message.firstTokenMs ?? 0);
 	if (tokens <= 0 || decodeMs <= 0) return undefined;
-	return (tokens / decodeMs) * 1000;
+	return { tokens, decodeMs };
 }
 
 export function formatCwdForFooter(cwd: string, home: string | undefined): string {
@@ -74,8 +73,8 @@ interface SessionStats {
 	limitsModel: unknown;
 	usageTotals: UsageTotals;
 	latestCacheHitRate: number | undefined;
-	/** Decode speed of the latest reply, in output tokens per second. */
-	lastTokensPerSecond: number | undefined;
+	/** Cumulative decode speed across the session, in output tokens per second. */
+	tokensPerSecond: number | undefined;
 	contextUsage: ContextUsage | undefined;
 }
 
@@ -144,7 +143,8 @@ export class FooterComponent implements Component {
 		// Calculate cumulative usage from ALL session entries (not just post-compaction messages)
 		const usageTotals = createUsageTotals();
 		let latestCacheHitRate: number | undefined;
-		let lastTokensPerSecond: number | undefined;
+		let decodeTokens = 0;
+		let decodeMs = 0;
 
 		for (const entry of sessionManager.getEntries()) {
 			if (entry.type === "usage") {
@@ -156,13 +156,19 @@ export class FooterComponent implements Component {
 				const latestPromptTokens = message.usage.input + message.usage.cacheRead + message.usage.cacheWrite;
 				latestCacheHitRate =
 					latestPromptTokens > 0 ? (message.usage.cacheRead / latestPromptTokens) * 100 : undefined;
-				lastTokensPerSecond = decodeTokensPerSecond(message);
+				const timing = decodeTiming(message);
+				if (timing) {
+					decodeTokens += timing.tokens;
+					decodeMs += timing.decodeMs;
+				}
 			} else if (entry.type === "message" && entry.message.role === "toolResult" && entry.message.usage) {
 				addUsageToTotals(usageTotals, entry.message.usage);
 			} else if ((entry.type === "branch_summary" || entry.type === "compaction") && entry.usage) {
 				addUsageToTotals(usageTotals, entry.usage);
 			}
 		}
+
+		const tokensPerSecond = decodeMs > 0 ? (decodeTokens / decodeMs) * 1000 : undefined;
 
 		// Calculate context usage from session (handles compaction correctly).
 		// After compaction, tokens are unknown until the next LLM response.
@@ -175,7 +181,7 @@ export class FooterComponent implements Component {
 			limitsModel,
 			usageTotals,
 			latestCacheHitRate,
-			lastTokensPerSecond,
+			tokensPerSecond,
 			contextUsage,
 		};
 		return this.sessionStats;
@@ -183,7 +189,7 @@ export class FooterComponent implements Component {
 
 	render(width: number): string[] {
 		const state = this.session.state;
-		const { usageTotals, latestCacheHitRate, lastTokensPerSecond, contextUsage } = this.getSessionStats();
+		const { usageTotals, latestCacheHitRate, tokensPerSecond, contextUsage } = this.getSessionStats();
 		const contextWindow = contextUsage?.contextWindow ?? state.model?.contextWindow ?? 0;
 		const contextPercentValue = contextUsage?.percent ?? 0;
 		const contextPercent = contextUsage?.percent !== null ? contextPercentValue.toFixed(1) : "?";
@@ -207,8 +213,8 @@ export class FooterComponent implements Component {
 		const statsParts = [];
 		if (usageTotals.input) statsParts.push(`↑${formatTokens(usageTotals.input)}`);
 		if (usageTotals.output) statsParts.push(`↓${formatTokens(usageTotals.output)}`);
-		if (lastTokensPerSecond !== undefined) {
-			const speed = lastTokensPerSecond >= 10 ? lastTokensPerSecond.toFixed(0) : lastTokensPerSecond.toFixed(1);
+		if (tokensPerSecond !== undefined) {
+			const speed = tokensPerSecond >= 10 ? tokensPerSecond.toFixed(0) : tokensPerSecond.toFixed(1);
 			statsParts.push(`${speed}t/s`);
 		}
 		if (usageTotals.cacheRead) statsParts.push(`R${formatTokens(usageTotals.cacheRead)}`);
